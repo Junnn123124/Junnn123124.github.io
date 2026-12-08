@@ -1936,18 +1936,13 @@
       <div class="profile-card" tabindex="0" role="button" data-pid="${esc(m.id)}" style="--card-accent: ${esc(m.accent)};">
         <div class="profile-avatar" style="--card-accent: ${esc(m.accent)};">${esc(m.avatarText)}</div>
         <div class="profile-name">${esc(m.name)}</div>
-        <span class="profile-tag">${esc(m.tag)}</span>
+        ${m.tag ? `<span class="profile-tag">${esc(m.tag)}</span>` : ''}
         <div class="profile-desc">${esc(m.desc)}</div>
         <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
       </div>
     `
       )
       .join('');
-
-    const builtKst = STATE.vaultsDoc.builtAt
-      ? new Date(STATE.vaultsDoc.builtAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
-      : '';
-    $('vaultBuildMeta').textContent = `암호화 알고리즘: PBKDF2-SHA256(210,000회) + AES-256-GCM · 최신 데이터 빌드: ${builtKst}`;
 
     grid.querySelectorAll('.profile-card').forEach((card) => {
       const openFn = () => openPinModal(card.getAttribute('data-pid'));
@@ -1965,18 +1960,12 @@
     const meta = (STATE.vaultsDoc.publicProfilesMeta || []).find((m) => m.id === profileId);
     if (!meta) return;
     STATE.selectedProfileMeta = meta;
-    $('modalProfileTag').textContent = meta.tag;
     $('modalProfileName').textContent = `${meta.name} 입장`;
     $('modalProfileDesc').textContent = '전달받으신 해당 섹션의 간단 비밀번호를 입력해 주세요.';
     $('pinErrorBox').textContent = '';
     $('profilePinInput').value = '';
     $('profilePinInput').type = 'password';
     $('togglePinVisBtn').textContent = '보기';
-
-    try {
-      const savedName = localStorage.getItem(`re_family_nick_${profileId}`) || '';
-      $('visitorLabelInput').value = savedName;
-    } catch (e) {}
 
     $('pinModalBackdrop').classList.remove('hidden');
     setTimeout(() => $('profilePinInput').focus(), 60);
@@ -2791,7 +2780,7 @@
     try {
       await reloadVaultsJson();
     } catch (e) {
-      $('vaultBuildMeta').textContent = `오류: ${e.message}`;
+      console.error(e);
     }
 
     $('closeModalBtn').addEventListener('click', closePinModal);
@@ -2820,12 +2809,11 @@
       if (!meta || !effVault) return;
 
       const pin = $('profilePinInput').value.trim();
-      const nick = $('visitorLabelInput').value.trim();
       if (!pin) return;
 
       const btn = $('unlockSubmitBtn');
       btn.disabled = true;
-      btn.textContent = '🔐 암호화 키 검증 및 복호화 중...';
+      btn.textContent = '🔐 확인 중...';
       $('pinErrorBox').textContent = '';
 
       try {
@@ -2842,17 +2830,20 @@
           return;
         }
         STATE.failedPinCount = 0;
-        if (nick) {
-          try {
-            localStorage.setItem(`re_family_nick_${meta.id}`, nick);
-          } catch (err) {}
-        }
-        enterUnlockedWorkspace(res.profileData, res.role, nick, pin);
+        const autoLabel =
+          res.role === 'OWNER_ADMIN'
+            ? '준호님(내 전용)'
+            : res.role === 'OWNER_MASTER_PREVIEW'
+            ? '준호님(마스터점검)'
+            : meta.id === 'family1'
+            ? '가족 1 접속자'
+            : '가족 2 접속자';
+        enterUnlockedWorkspace(res.profileData, res.role, autoLabel, pin);
       } catch (err) {
         $('pinErrorBox').textContent = err.message || '복호화 중 오류가 발생했습니다.';
       } finally {
         btn.disabled = false;
-        btn.textContent = '🔓 암호화 해제 및 입장하기';
+        btn.textContent = '🔓 입장하기';
       }
     });
 
