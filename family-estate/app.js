@@ -13,6 +13,8 @@
     condState: null,
     activeScenarioId: '',
     customExpenses: [],
+    compareList: [],
+    compareTrayCollapsed: false,
     activeTab: 'tab-sales',
     saleRegFilter: 'ALL',
     subFilter: 'ALL',
@@ -153,7 +155,9 @@
           regionOrder: STATE.regionOrder,
           disabledRegions: Array.from(STATE.disabledRegions),
           condState: STATE.condState,
-          customExpenses: STATE.customExpenses
+          customExpenses: STATE.customExpenses,
+          compareList: STATE.compareList.slice(0, 25),
+          compareTrayCollapsed: Boolean(STATE.compareTrayCollapsed)
         })
       );
     } catch (e) {}
@@ -171,6 +175,8 @@
     }
     let condState = getDefaultConditionsForProfile(profile.profileId);
     let customExpenses = [];
+    let compareList = [];
+    let compareTrayCollapsed = false;
 
     try {
       const raw = localStorage.getItem(`re_family_v2_${profile.profileId}_prefs`);
@@ -192,6 +198,12 @@
         if (Array.isArray(parsed.customExpenses)) {
           customExpenses = parsed.customExpenses.slice(0, 12);
         }
+        if (Array.isArray(parsed.compareList)) {
+          compareList = parsed.compareList.filter((x) => x && x.cmpKey && x.title).slice(0, 25);
+        }
+        if (typeof parsed.compareTrayCollapsed === 'boolean') {
+          compareTrayCollapsed = parsed.compareTrayCollapsed;
+        }
       }
     } catch (e) {}
 
@@ -199,6 +211,8 @@
     STATE.disabledRegions = disabled;
     STATE.condState = condState;
     STATE.customExpenses = customExpenses;
+    STATE.compareList = compareList;
+    STATE.compareTrayCollapsed = compareTrayCollapsed;
   }
 
   /* ========================================================================
@@ -424,11 +438,11 @@
       profileId: profile.profileId,
       profileName:
         profile.profileId === 'family1'
-          ? '가족 1 (인천 신생아·신혼)'
+          ? 'jjs (인천 신생아·신혼)'
           : profile.profileId === 'family2'
-          ? '가족 2 (경기 중년부부)'
-          : '내 전용 (관리자)',
-      visitorName: visitorName || (roleTag.includes('MASTER') ? '준호님(마스터점검)' : '가족 구성원'),
+          ? 'so, ih (경기 실거주·매매)'
+          : 'jjh (관리자)',
+      visitorName: visitorName || (roleTag.includes('MASTER') ? 'jjh(마스터점검)' : '가족 구성원'),
       authRole:
         roleTag === 'OWNER_MASTER_PREVIEW'
           ? '관리자 마스터키 점검'
@@ -593,9 +607,9 @@
 
     kpi.innerHTML = `
       <div class="kpi-box"><div class="kpi-label">총 누적 로그인 기록</div><div class="kpi-val">${logs.length}건</div><div class="kpi-sub">PC 꺼짐 시간대 포함</div></div>
-      <div class="kpi-box"><div class="kpi-label">가족 1 섹션 접속</div><div class="kpi-val accent-num">${fam1Cnt}회</div><div class="kpi-sub">인천 신생아·신혼</div></div>
-      <div class="kpi-box"><div class="kpi-label">가족 2 섹션 접속</div><div class="kpi-val accent-num">${fam2Cnt}회</div><div class="kpi-sub">경기 중년부부</div></div>
-      <div class="kpi-box"><div class="kpi-label">내 전용 접속 / 최근시각</div><div class="kpi-val">${ownerCnt}회</div><div class="kpi-sub">${esc(latestStr)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">jjs 섹션 접속</div><div class="kpi-val accent-num">${fam1Cnt}회</div><div class="kpi-sub">인천 신생아·신혼</div></div>
+      <div class="kpi-box"><div class="kpi-label">so, ih 섹션 접속</div><div class="kpi-val accent-num">${fam2Cnt}회</div><div class="kpi-sub">경기 중년부부</div></div>
+      <div class="kpi-box"><div class="kpi-label">jjh 접속 / 최근시각</div><div class="kpi-val">${ownerCnt}회</div><div class="kpi-sub">${esc(latestStr)}</div></div>
     `;
 
     if (logs.length === 0) {
@@ -2015,13 +2029,13 @@
     const sel = $('changePinTargetSelect');
     if (isAdmin) {
       sel.innerHTML = `
-        <option value="owner">내 전용 (관리자 마스터 비밀번호)</option>
-        <option value="family1">가족 1 (인천 신생아·신혼부부 섹션)</option>
-        <option value="family2">가족 2 (경기 중년부부 섹션)</option>
+        <option value="owner">jjh (관리자 마스터 비밀번호)</option>
+        <option value="family1">jjs 섹션 (인천 신생아·신혼부부)</option>
+        <option value="family2">so, ih 섹션 (경기 실거주·매매)</option>
       `;
       sel.value = 'owner';
     } else {
-      const label = p.profileId === 'family1' ? '가족 1 섹션' : '가족 2 섹션';
+      const label = p.profileId === 'family1' ? 'jjs 섹션' : 'so, ih 섹션';
       sel.innerHTML = `<option value="${esc(p.profileId)}">${esc(label)}</option>`;
       sel.value = p.profileId;
     }
@@ -2475,8 +2489,384 @@
   }
 
   /* ========================================================================
-     5B. SCROLL-FOLLOWING COLLAPSIBLE FLOATING AUTO-CALCULATOR ENGINE
+     5B. SCROLL-FOLLOWING COLLAPSIBLE FLOATING AUTO-CALCULATOR & COMPARE TRAY
      ======================================================================== */
+  function isCardInCompareList(cardId) {
+    if (!cardId) return false;
+    return STATE.compareList.some((x) => x.cardId === cardId);
+  }
+
+  function refreshCompareCardButtonsOnly() {
+    document.querySelectorAll('button[data-togglecmp]').forEach((btn) => {
+      const cid = btn.getAttribute('data-togglecmp');
+      const inCmp = isCardInCompareList(cid);
+      btn.classList.toggle('in-compare', inCmp);
+      btn.textContent = inCmp ? '✓ 비교담김' : '+ 비교담기';
+    });
+  }
+
+  function flashButtonSaved(btnEl, origText) {
+    if (!btnEl) return;
+    btnEl.textContent = '✓ 저장됨';
+    setTimeout(() => {
+      btnEl.textContent = origText;
+    }, 950);
+  }
+
+  function upsertCompareEntry(entry) {
+    if (!entry || !entry.cmpKey) return;
+    const idx = STATE.compareList.findIndex((x) => x.cmpKey === entry.cmpKey);
+    if (idx >= 0) {
+      STATE.compareList[idx] = entry;
+    } else {
+      STATE.compareList.push(entry);
+      if (STATE.compareList.length > 25) {
+        STATE.compareList = STATE.compareList.slice(STATE.compareList.length - 25);
+      }
+    }
+    STATE.compareTrayCollapsed = false;
+    if (STATE.floatingCalc.viewState === 'closed') {
+      setFloatingViewState('folded');
+    }
+    saveProfilePrefs();
+    renderFloatingCompareTray();
+    refreshCompareCardButtonsOnly();
+  }
+
+  function removeCompareEntry(cmpKey) {
+    STATE.compareList = STATE.compareList.filter((x) => x.cmpKey !== cmpKey);
+    saveProfilePrefs();
+    renderFloatingCompareTray();
+    refreshCompareCardButtonsOnly();
+  }
+
+  function clearAllCompareEntries() {
+    STATE.compareList = [];
+    saveProfilePrefs();
+    renderFloatingCompareTray();
+    refreshCompareCardButtonsOnly();
+  }
+
+  function toggleCardInCompareList(kind, item) {
+    if (!item) return;
+    if (isCardInCompareList(item.id)) {
+      STATE.compareList = STATE.compareList.filter((x) => x.cardId !== item.id);
+      saveProfilePrefs();
+      renderFloatingCompareTray();
+      refreshCompareCardButtonsOnly();
+      return;
+    }
+
+    if (kind === 'SALE') {
+      upsertCompareEntry({
+        cmpKey: `SALE::${item.id}`,
+        cardId: item.id,
+        mode: 'SALE',
+        badgeLabel: '매매',
+        title: `${item.complexName} (${item.exclusiveM2}㎡)`,
+        regionKey: item.regionKey,
+        regulatedOverride: typeof item.regulated === 'boolean' ? item.regulated : null,
+        priceManwon: item.priceManwon,
+        exclusiveM2: item.exclusiveM2 || 84,
+        selectedTypeIdx: 0
+      });
+    } else if (kind === 'SUB') {
+      const pTypes = Array.isArray(item.priceTypes) ? item.priceTypes : [];
+      let defaultIdx = 0;
+      if (pTypes.length > 0 && item.representativeType) {
+        const foundIdx = pTypes.findIndex(
+          (t) => t.shortType === item.representativeType && t.priceManwon === item.representativePriceManwon
+        );
+        if (foundIdx >= 0) defaultIdx = foundIdx;
+      }
+      const chosen = pTypes[defaultIdx] || null;
+      const typeTag = chosen ? chosen.shortType : item.representativeType || '대표';
+      const priceVal = chosen && chosen.priceManwon > 0 ? chosen.priceManwon : item.representativePriceManwon || 50000;
+      const m2Val = chosen && chosen.exclusiveM2 ? chosen.exclusiveM2 : item.representativeM2 || 84;
+
+      upsertCompareEntry({
+        cmpKey: `SUB::${item.id}::${typeTag}`,
+        cardId: item.id,
+        mode: 'SUBSCRIPTION',
+        badgeLabel: '청약',
+        title: `${item.title} (${typeTag})`,
+        regionKey: item.regionKey || 'dongtan',
+        regulatedOverride: inferSubscriptionRegulated(item),
+        priceManwon: priceVal,
+        exclusiveM2: m2Val,
+        selectedTypeIdx: defaultIdx
+      });
+    } else if (kind === 'RENTAL') {
+      const rTypes = Array.isArray(item.rentalTypes) ? item.rentalTypes : [];
+      const rt0 = rTypes[0] || null;
+      upsertCompareEntry({
+        cmpKey: `RENT::${item.id}`,
+        cardId: item.id,
+        mode: 'RENTAL',
+        badgeLabel: '임대',
+        title: item.title,
+        rentDepositManwon: rt0 ? rt0.depositManwon : 5000,
+        rentMonthlyManwon: rt0 ? rt0.monthlyRentManwon : 18,
+        rentLoanRatePct: 2.5,
+        rentLivingManwon: 22,
+        selectedTypeIdx: 0
+      });
+    }
+  }
+
+  function addCurrentFloatingToCompare(triggerBtn) {
+    const fc = STATE.floatingCalc;
+    if (fc.mode === 'RENTAL') {
+      const dep = Math.max(0, Number($('fcRentDepositInput').value) || 0);
+      const mRent = Math.max(0, Number($('fcRentMonthlyInput').value) || 0);
+      const rate = Math.max(0, Number($('fcRentRateInput').value) || 2.5);
+      const liv = Math.max(0, Number($('fcRentLivingInput').value) || 22);
+      const titleStr = fc.itemTitle || `임대 시뮬레이션 (보증금 ${formatManwon(dep)})`;
+      const key = fc.activeCardId ? `RENT::${fc.activeCardId}::${dep}-${mRent}` : `RENT::CUSTOM::${dep}-${mRent}`;
+      upsertCompareEntry({
+        cmpKey: key,
+        cardId: fc.activeCardId || '',
+        mode: 'RENTAL',
+        badgeLabel: '임대',
+        title: titleStr,
+        rentDepositManwon: dep,
+        rentMonthlyManwon: mRent,
+        rentLoanRatePct: rate,
+        rentLivingManwon: liv,
+        selectedTypeIdx: fc.selectedTypeIdx || 0
+      });
+      if (triggerBtn) flashButtonSaved(triggerBtn, triggerBtn.getAttribute('data-origlabel') || '+ 비교저장');
+      return;
+    }
+
+    const mainInputs = readCurrentCalculatorInputs();
+    const effMode = fc.activeCardId ? fc.mode : mainInputs.dealMode;
+    const effReg = fc.activeCardId && fc.regionKey ? fc.regionKey : mainInputs.regionKey;
+    const effM2 = fc.activeCardId && fc.exclusiveM2 ? fc.exclusiveM2 : mainInputs.exclusiveM2;
+    const pTypes = fc.priceTypes || [];
+    const curType = effMode === 'SUBSCRIPTION' && pTypes[fc.selectedTypeIdx] ? pTypes[fc.selectedTypeIdx] : null;
+    const typeLabel = curType ? curType.shortType : `${Math.round(effM2)}㎡`;
+    const baseTitle =
+      fc.activeCardId && fc.itemTitle
+        ? `${fc.itemTitle} (${typeLabel})`
+        : `${effMode === 'SUBSCRIPTION' ? '직접입력 청약' : '직접입력 매매'} (${formatManwon(mainInputs.priceManwon)} · ${typeLabel})`;
+    const cmpKey = fc.activeCardId
+      ? `${effMode}::${fc.activeCardId}::${typeLabel}::${mainInputs.priceManwon}`
+      : `CUSTOM::${effMode}::${effReg}::${mainInputs.priceManwon}::${Math.round(effM2)}`;
+
+    upsertCompareEntry({
+      cmpKey,
+      cardId: fc.activeCardId || '',
+      mode: effMode,
+      badgeLabel: effMode === 'SUBSCRIPTION' ? '청약' : '매매',
+      title: baseTitle,
+      regionKey: effReg,
+      regulatedOverride: fc.activeCardId ? fc.regulatedOverride : null,
+      priceManwon: mainInputs.priceManwon,
+      exclusiveM2: effM2,
+      selectedTypeIdx: fc.selectedTypeIdx || 0
+    });
+    if (triggerBtn) flashButtonSaved(triggerBtn, triggerBtn.getAttribute('data-origlabel') || '+ 비교저장');
+  }
+
+  function loadCompareEntryIntoCalculator(entry) {
+    if (!entry || !STATE.unlockedProfile) return;
+    const ds = STATE.unlockedProfile.dataset || {};
+
+    if (entry.mode === 'RENTAL') {
+      const foundRent = entry.cardId && (ds.publicRentals || []).find((x) => x.id === entry.cardId);
+      if (foundRent) {
+        openFloatingCalcForRental(foundRent);
+      } else {
+        STATE.floatingCalc.mode = 'RENTAL';
+        STATE.floatingCalc.activeCardId = '';
+        STATE.floatingCalc.itemTitle = entry.title;
+        STATE.floatingCalc.itemSub = '저장된 임대 비교 항목';
+      }
+      $('fcRentDepositInput').value = entry.rentDepositManwon ?? 5000;
+      $('fcRentMonthlyInput').value = entry.rentMonthlyManwon ?? 18;
+      $('fcRentRateInput').value = entry.rentLoanRatePct ?? 2.5;
+      $('fcRentLivingInput').value = entry.rentLivingManwon ?? 22;
+      setFloatingViewState('expanded');
+      refreshFloatingCalcDisplay();
+      return;
+    }
+
+    if (entry.mode === 'SUBSCRIPTION' && entry.cardId) {
+      const foundSub = (ds.subscriptions || []).find((x) => x.id === entry.cardId);
+      if (foundSub) {
+        openFloatingCalcForSubscription(foundSub);
+        if (typeof entry.selectedTypeIdx === 'number' && (foundSub.priceTypes || [])[entry.selectedTypeIdx]) {
+          STATE.floatingCalc.selectedTypeIdx = entry.selectedTypeIdx;
+        }
+        $('calcPriceManwon').value = entry.priceManwon;
+        $('calcExclusiveM2').value = Number((entry.exclusiveM2 || 84).toFixed(2));
+        renderCalculatorResults();
+        return;
+      }
+    }
+
+    if (entry.mode === 'SALE' && entry.cardId) {
+      const foundSale = (ds.saleListings || []).find((x) => x.id === entry.cardId);
+      if (foundSale) {
+        openFloatingCalcForSale(foundSale);
+        $('calcPriceManwon').value = entry.priceManwon;
+        renderCalculatorResults();
+        return;
+      }
+    }
+
+    // Custom saved simulation
+    STATE.floatingCalc.mode = entry.mode || 'SALE';
+    STATE.floatingCalc.activeCardId = '';
+    STATE.floatingCalc.itemTitle = entry.title;
+    STATE.floatingCalc.itemSub = '비교 리스트에서 불러온 항목';
+    STATE.floatingCalc.regionKey = entry.regionKey || 'dongtan';
+    STATE.floatingCalc.exclusiveM2 = entry.exclusiveM2 || 84;
+    STATE.floatingCalc.priceTypes = [];
+    $('calcDealMode').value = entry.mode === 'SUBSCRIPTION' ? 'SUBSCRIPTION' : 'SALE';
+    if ($('calcRegionKey').querySelector(`option[value="${STATE.floatingCalc.regionKey}"]`)) {
+      $('calcRegionKey').value = STATE.floatingCalc.regionKey;
+    }
+    $('calcPriceManwon').value = entry.priceManwon || 50000;
+    $('calcExclusiveM2').value = entry.exclusiveM2 || 84;
+    setFloatingViewState('expanded');
+    renderCalculatorResults();
+  }
+
+  function renderFloatingCompareTray() {
+    const tray = $('fcCompareTray');
+    if (!tray || !STATE.unlockedProfile) return;
+
+    const list = STATE.compareList || [];
+    $('fcCompareCount').textContent = String(list.length);
+    if ($('fcLauncherCount')) $('fcLauncherCount').textContent = String(list.length);
+
+    const viewState = STATE.floatingCalc.viewState;
+    if (viewState === 'closed') {
+      tray.classList.add('hidden');
+      return;
+    }
+    // Always show above folded popup; when expanded, show whenever there is at least 1 saved comparison item
+    if (viewState === 'expanded' && list.length === 0) {
+      tray.classList.add('hidden');
+      return;
+    }
+    tray.classList.remove('hidden');
+
+    $('fcTrayClearBtn').classList.toggle('hidden', list.length === 0);
+    tray.classList.toggle('tray-body-collapsed', Boolean(STATE.compareTrayCollapsed));
+    $('fcCompareListBody').classList.toggle('hidden', Boolean(STATE.compareTrayCollapsed));
+    $('fcTrayToggleBodyBtn').textContent = STATE.compareTrayCollapsed ? '리스트 펼치기▴' : '리스트 접기▾';
+
+    const bodyEl = $('fcCompareListBody');
+    if (list.length === 0) {
+      bodyEl.innerHTML = `
+        <div class="fc-compare-empty">
+          비교하고 싶은 청약·매물 카드의 <b>[+ 비교담기]</b> 또는 우측 위 <b>[+ 현재항목 추가]</b>를 누르면 이 팝업창 위에 리스트로 저장되어 한눈에 월 지출을 비교하실 수 있습니다.
+        </div>
+      `;
+      return;
+    }
+
+    const baseInputs = readCurrentCalculatorInputs();
+    const livingMonthly = getEffectiveLivingMonthlySum();
+
+    bodyEl.innerHTML = list
+      .map((entry, idx) => {
+        let priceText = '';
+        let reqCashText = '';
+        let monthlyText = '';
+        let intText = '';
+
+        if (entry.mode === 'RENTAL') {
+          const dep = Number(entry.rentDepositManwon) || 0;
+          const own = Number(baseInputs.ownCashManwon) || 0;
+          const mRent = Number(entry.rentMonthlyManwon) || 0;
+          const rate = Number(entry.rentLoanRatePct) || 2.5;
+          const liv = Number(entry.rentLivingManwon) || 22;
+          const loanNeed = Math.max(0, dep - own);
+          const mInt = Number(((loanNeed * (rate / 100)) / 12).toFixed(1));
+          const totM = Number((mInt + mRent + liv).toFixed(1));
+          priceText = `보증금 ${formatManwon(dep)}`;
+          reqCashText = `임대료 ${mRent.toFixed(1)}만`;
+          monthlyText = `월 ${totM.toFixed(1)}만 원`;
+          intText = `이자 ${mInt.toFixed(1)}만`;
+        } else {
+          let sim = runFullZeroGuessCalculation(
+            Object.assign({}, baseInputs, {
+              dealMode: entry.mode === 'SUBSCRIPTION' ? 'SUBSCRIPTION' : 'SALE',
+              regionKey: entry.regionKey || baseInputs.regionKey,
+              regulatedOverride: typeof entry.regulatedOverride === 'boolean' ? entry.regulatedOverride : null,
+              priceManwon: entry.priceManwon || 50000,
+              exclusiveM2: entry.exclusiveM2 || 84,
+              customLoanOverride: 0
+            })
+          );
+          if (
+            (baseInputs.loanProduct === 'NEWBORN_DIDIMDOL' &&
+              ((entry.priceManwon || 0) > 90000 || (entry.exclusiveM2 || 84) > 85.0)) ||
+            (baseInputs.loanProduct === 'BOGEUMJARI' && (entry.priceManwon || 0) > 60000)
+          ) {
+            sim = runFullZeroGuessCalculation(
+              Object.assign({}, baseInputs, {
+                dealMode: entry.mode === 'SUBSCRIPTION' ? 'SUBSCRIPTION' : 'SALE',
+                loanProduct: 'BANK_MORTGAGE',
+                regionKey: entry.regionKey || baseInputs.regionKey,
+                regulatedOverride: typeof entry.regulatedOverride === 'boolean' ? entry.regulatedOverride : null,
+                priceManwon: entry.priceManwon || 50000,
+                exclusiveM2: entry.exclusiveM2 || 84,
+                customLoanOverride: 0
+              })
+            );
+          }
+          const totM = Number((sim.firstMonthPaymentManwon + livingMonthly).toFixed(1));
+          priceText = formatManwon(entry.priceManwon);
+          reqCashText = `필요현금 ${formatManwon(sim.requiredOwnCashManwon)}`;
+          monthlyText = `월 ${totM.toFixed(1)}만 원`;
+          intText = `이자 ${sim.firstMonthInterestManwon.toFixed(1)}만`;
+        }
+
+        const isCurrent = Boolean(entry.cardId) && STATE.floatingCalc.activeCardId === entry.cardId;
+
+        return `
+          <div class="fc-compare-row ${isCurrent ? 'is-active-cmp' : ''}">
+            <div class="fc-cmp-main" data-loadcmp="${idx}" title="클릭하면 계산기 팝업에 상세 불러오기">
+              <div class="fc-cmp-top">
+                <span class="fc-cmp-badge">${esc(entry.badgeLabel || '비교')}</span>
+                <span class="fc-cmp-name">${idx + 1}. ${esc(entry.title)}</span>
+              </div>
+              <div class="fc-cmp-meta">
+                <span>${esc(priceText)}</span>
+                <span>·</span>
+                <span>${esc(reqCashText)}</span>
+                <span>·</span>
+                <span class="fc-cmp-monthly">${esc(monthlyText)}</span>
+                <span>(${esc(intText)})</span>
+              </div>
+            </div>
+            <button type="button" class="fc-cmp-del" data-delcmp="${idx}" title="이 항목 삭제" aria-label="비교 항목 삭제">✕ 삭제</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    bodyEl.querySelectorAll('[data-loadcmp]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const i = Number(el.getAttribute('data-loadcmp'));
+        if (STATE.compareList[i]) loadCompareEntryIntoCalculator(STATE.compareList[i]);
+      });
+    });
+
+    bodyEl.querySelectorAll('button[data-delcmp]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const i = Number(btn.getAttribute('data-delcmp'));
+        if (STATE.compareList[i]) removeCompareEntry(STATE.compareList[i].cmpKey);
+      });
+    });
+  }
+
   function setFloatingViewState(nextState) {
     const dock = $('floatingCalcDock');
     if (!dock) return;
@@ -2489,7 +2879,6 @@
     $('fcExpandedPanel').classList.toggle('hidden', nextState !== 'expanded');
 
     if (nextState !== 'expanded' && STATE.floatingCalc.customPos) {
-      // Keep folded bar / launcher pill cleanly anchored at bottom-right so it never floats awkwardly mid-screen
       dock.style.left = '';
       dock.style.top = '';
       dock.style.right = '';
@@ -2497,6 +2886,7 @@
     } else if (nextState === 'expanded' && STATE.floatingCalc.customPos) {
       applyFloatingCustomPosition(STATE.floatingCalc.customPos.left, STATE.floatingCalc.customPos.top);
     }
+    renderFloatingCompareTray();
   }
 
   function resetFloatingPositionToCorner() {
@@ -2755,6 +3145,7 @@
 
       $('fcFoldedTitle').textContent = `🧮 ${fc.itemTitle}`;
       $('fcFoldedAmount').textContent = `임대 월 총지출: 월 ${totalRentMonthly.toFixed(1)}만 원 (임대료 ${mRent.toFixed(1)}만 + 이자 ${depInterestMonthly.toFixed(1)}만)`;
+      renderFloatingCompareTray();
       return;
     }
 
@@ -2919,6 +3310,7 @@
         : '🧮 월지출 자동 계산기 (카드를 누르면 단지 자동 계산)';
     $('fcFoldedTitle').textContent = foldedLabel;
     $('fcFoldedAmount').textContent = `월 예상 총지출: 월 ${totalMonthly.toFixed(1)}만 원 (이자 ${res.firstMonthInterestManwon.toFixed(1)}만 + 원금·관리비 ${(res.firstMonthPrincipalManwon + livingMonthly).toFixed(1)}만)`;
+    renderFloatingCompareTray();
   }
 
   function renderSalesTab(calcInputs) {
@@ -3079,7 +3471,8 @@
               </div>
             </details>
             <div class="card-actions">
-              <button type="button" class="btn btn-accent btn-sm" data-loadcalc="${esc(item.id)}">🧮 월지출 자동 계산기 팝업</button>
+              <button type="button" class="btn btn-accent btn-sm" data-loadcalc="${esc(item.id)}">🧮 월지출 계산기</button>
+              <button type="button" class="btn btn-sm btn-compare-card ${isCardInCompareList(item.id) ? 'in-compare' : ''}" data-togglecmp="${esc(item.id)}">${isCardInCompareList(item.id) ? '✓ 비교담김' : '+ 비교담기'}</button>
               <a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">실매물 원문 ↗</a>
             </div>
           </article>
@@ -3092,6 +3485,14 @@
         e.stopPropagation();
         const target = allListings.find((x) => x.id === btn.getAttribute('data-loadcalc'));
         if (target) openFloatingCalcForSale(target);
+      });
+    });
+
+    grid.querySelectorAll('button[data-togglecmp]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const target = allListings.find((x) => x.id === btn.getAttribute('data-togglecmp'));
+        if (target) toggleCardInCompareList('SALE', target);
       });
     });
 
@@ -3236,7 +3637,8 @@
               <div class="basis-body" style="font-size:12px;">${esc(ev.basis)}</div>
             </details>
             <div class="card-actions">
-              <button type="button" class="btn btn-accent btn-sm" data-opensubcalc="${esc(s.id)}">🧮 월지출 자동 계산기 팝업</button>
+              <button type="button" class="btn btn-accent btn-sm" data-opensubcalc="${esc(s.id)}">🧮 월지출 계산기</button>
+              <button type="button" class="btn btn-sm btn-compare-card ${isCardInCompareList(s.id) ? 'in-compare' : ''}" data-togglecmp="${esc(s.id)}">${isCardInCompareList(s.id) ? '✓ 비교담김' : '+ 비교담기'}</button>
               <a href="${esc(primaryDocUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">${primaryDocLabel}</a>
             </div>
           </article>
@@ -3249,6 +3651,14 @@
         e.stopPropagation();
         const target = subs.find((x) => x.id === btn.getAttribute('data-opensubcalc'));
         if (target) openFloatingCalcForSubscription(target);
+      });
+    });
+
+    grid.querySelectorAll('button[data-togglecmp]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const target = subs.find((x) => x.id === btn.getAttribute('data-togglecmp'));
+        if (target) toggleCardInCompareList('SUB', target);
       });
     });
 
@@ -3343,8 +3753,9 @@
               <div class="elig-detail" style="color:var(--text-sub);">${esc(noteText)}</div>
             </div>
             <div class="card-actions">
-              <button type="button" class="btn btn-accent btn-sm" data-openrentcalc="${esc(r.id)}">🧮 임대 월지출 계산기 팝업</button>
-              <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">공고 원문 바로가기 ↗</a>
+              <button type="button" class="btn btn-accent btn-sm" data-openrentcalc="${esc(r.id)}">🧮 월지출 계산기</button>
+              <button type="button" class="btn btn-sm btn-compare-card ${isCardInCompareList(r.id) ? 'in-compare' : ''}" data-togglecmp="${esc(r.id)}">${isCardInCompareList(r.id) ? '✓ 비교담김' : '+ 비교담기'}</button>
+              <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">공고 원문 ↗</a>
             </div>
           </article>
         `;
@@ -3356,6 +3767,14 @@
         e.stopPropagation();
         const target = rentals.find((x) => x.id === btn.getAttribute('data-openrentcalc'));
         if (target) openFloatingCalcForRental(target);
+      });
+    });
+
+    grid.querySelectorAll('button[data-togglecmp]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const target = rentals.find((x) => x.id === btn.getAttribute('data-togglecmp'));
+        if (target) toggleCardInCompareList('RENTAL', target);
       });
     });
 
@@ -3396,7 +3815,7 @@
 
     loadProfilePrefs(profileData);
 
-    const meta = STATE.selectedProfileMeta || { avatarText: 'MY', accent: '#1b64da' };
+    const meta = STATE.selectedProfileMeta || { avatarText: 'jjh', accent: '#1b64da' };
     $('wsAvatar').textContent = meta.avatarText;
     $('wsAvatar').style.background = meta.accent;
     $('wsTitle').textContent = profileData.profileTitle;
@@ -3504,12 +3923,12 @@
         STATE.failedPinCount = 0;
         const autoLabel =
           res.role === 'OWNER_ADMIN'
-            ? '준호님(내 전용)'
+            ? 'jjh'
             : res.role === 'OWNER_MASTER_PREVIEW'
-            ? '준호님(마스터점검)'
+            ? 'jjh(마스터점검)'
             : meta.id === 'family1'
-            ? '가족 1 접속자'
-            : '가족 2 접속자';
+            ? 'jjs'
+            : 'so, ih';
         enterUnlockedWorkspace(res.profileData, res.role, autoLabel, pin);
       } catch (err) {
         $('pinErrorBox').textContent = err.message || '복호화 중 오류가 발생했습니다.';
@@ -3830,7 +4249,7 @@
       a.click();
     });
 
-    // Floating Auto-Calculator Popup Event Wiring
+    // Floating Auto-Calculator & Stacked Comparison List Event Wiring
     $('fcFoldBtn').addEventListener('click', () => setFloatingViewState('folded'));
     $('fcExpandBtn').addEventListener('click', () => setFloatingViewState('expanded'));
     $('fcFoldedClickArea').addEventListener('click', () => setFloatingViewState('expanded'));
@@ -3842,8 +4261,22 @@
     });
     $('fcCloseBtn').addEventListener('click', () => setFloatingViewState('closed'));
     $('fcFoldedCloseBtn').addEventListener('click', () => setFloatingViewState('closed'));
-    $('fcLauncherBtn').addEventListener('click', () => setFloatingViewState('expanded'));
+    $('fcLauncherBtn').addEventListener('click', () => setFloatingViewState('folded'));
     $('fcResetPosBtn').addEventListener('click', resetFloatingPositionToCorner);
+
+    $('fcTrayAddCurrentBtn').setAttribute('data-origlabel', '+ 현재항목 추가');
+    $('fcFoldedSaveBtn').setAttribute('data-origlabel', '+ 비교저장');
+    $('fcExpandedSaveBtn').setAttribute('data-origlabel', '+ 비교저장');
+
+    $('fcTrayAddCurrentBtn').addEventListener('click', () => addCurrentFloatingToCompare($('fcTrayAddCurrentBtn')));
+    $('fcFoldedSaveBtn').addEventListener('click', () => addCurrentFloatingToCompare($('fcFoldedSaveBtn')));
+    $('fcExpandedSaveBtn').addEventListener('click', () => addCurrentFloatingToCompare($('fcExpandedSaveBtn')));
+    $('fcTrayClearBtn').addEventListener('click', clearAllCompareEntries);
+    $('fcTrayToggleBodyBtn').addEventListener('click', () => {
+      STATE.compareTrayCollapsed = !STATE.compareTrayCollapsed;
+      saveProfilePrefs();
+      renderFloatingCompareTray();
+    });
 
     $('fcOpenFullCalcBtn').addEventListener('click', () => {
       setFloatingViewState('folded');

@@ -15,21 +15,21 @@
     <h1 class="gate-title" style="margin-bottom:32px;">누가 이용하시나요?</h1>
     <div id="profileGrid" class="profile-grid" aria-label="프로필 선택">
       <div class="profile-card" tabindex="0" role="button" data-pid="owner" style="--card-accent: #191f28;">
-        <div class="profile-avatar" style="--card-accent: #191f28;">MY</div>
-        <div class="profile-name">내 전용</div>
+        <div class="profile-avatar" style="--card-accent: #191f28;">jjh</div>
+        <div class="profile-name">jjh</div>
         <div class="profile-desc">개인 맞춤 청약 · 매물 워크스페이스</div>
         <div class="profile-lock-pill">간단 비밀번호 입력</div>
       </div>
       <div class="profile-card" tabindex="0" role="button" data-pid="family1" style="--card-accent: #1b64da;">
-        <div class="profile-avatar" style="--card-accent: #1b64da;">F1</div>
-        <div class="profile-name">가족 1</div>
+        <div class="profile-avatar" style="--card-accent: #1b64da;">jjs</div>
+        <div class="profile-name">jjs</div>
         <span class="profile-tag">인천 신생아 · 신혼부부 특례</span>
         <div class="profile-desc">신생아 특공·추첨·줍줍·임대 &amp; 디딤돌 매매 통합 분석</div>
         <div class="profile-lock-pill">간단 비밀번호 입력</div>
       </div>
       <div class="profile-card" tabindex="0" role="button" data-pid="family2" style="--card-accent: #334155;">
-        <div class="profile-avatar" style="--card-accent: #334155;">F2</div>
-        <div class="profile-name">가족 2</div>
+        <div class="profile-avatar" style="--card-accent: #334155;">so, ih</div>
+        <div class="profile-name">so, ih</div>
         <span class="profile-tag">경기 중년부부 실거주 · 매매</span>
         <div class="profile-desc">실거주 갈아타기 매매 · 무통장 추첨/줍줍 · 세금/대출 분석</div>
         <div class="profile-lock-pill">간단 비밀번호 입력</div>
@@ -573,12 +573,27 @@
       </div>
     </section>
 
-    <!-- 4. SCROLL-FOLLOWING COLLAPSIBLE FLOATING AUTO-CALCULATOR POPUP -->
-    <aside id="floatingCalcDock" class="floating-calc-dock is-folded" aria-label="월지출 자동 계산기 팝업">
+    <!-- 4. SCROLL-FOLLOWING COLLAPSIBLE FLOATING AUTO-CALCULATOR & STACKED COMPARISON TRAY -->
+    <aside id="floatingCalcDock" class="floating-calc-dock is-folded" aria-label="월지출 자동 계산기 및 비교 리스트 팝업">
       <!-- State A: Minimized Launcher Pill (when closed via ✕) -->
       <button type="button" id="fcLauncherBtn" class="fc-launcher-pill hidden">
-        <span>🧮 월지출 자동 계산기</span>
+        <span>🧮 월지출 계산기 · 비교함 (<span id="fcLauncherCount">0</span>)</span>
       </button>
+
+      <!-- Stacked ABOVE the Popup: Saved Comparison List ("접으면 팝업창 위로 비교하고 싶은 것들을 저장·추가·삭제") -->
+      <div id="fcCompareTray" class="fc-compare-tray">
+        <div class="fc-compare-head">
+          <div class="fc-compare-title">
+            📌 비교 리스트 (<span id="fcCompareCount">0</span>건)
+          </div>
+          <div class="fc-compare-head-btns">
+            <button type="button" id="fcTrayAddCurrentBtn" class="fc-ctrl-btn primary" title="현재 계산기에 선택된 항목을 비교 리스트에 추가">+ 현재항목 추가</button>
+            <button type="button" id="fcTrayClearBtn" class="fc-ctrl-btn hidden" title="비교 리스트 전체 비우기">전체삭제</button>
+            <button type="button" id="fcTrayToggleBodyBtn" class="fc-ctrl-btn" title="비교 리스트 접기/펼치기">리스트 접기▾</button>
+          </div>
+        </div>
+        <div id="fcCompareListBody" class="fc-compare-list"></div>
+      </div>
 
       <!-- State B: Folded Compact Bar ("접어두기" 상태 — 화면을 따라다니며 핵심 월지출만 한 줄 표시) -->
       <div id="fcFoldedBar" class="fc-folded-bar">
@@ -587,6 +602,7 @@
           <div class="fc-folded-amount" id="fcFoldedAmount">현재 기본 조건 기준 월 예상 지출 확인하기</div>
         </div>
         <div class="fc-folded-actions">
+          <button type="button" id="fcFoldedSaveBtn" class="fc-ctrl-btn" title="현재 단지를 위 비교 리스트에 저장">+ 비교저장</button>
           <button type="button" id="fcExpandBtn" class="fc-ctrl-btn primary">▲ 펼치기</button>
           <button type="button" id="fcFoldedCloseBtn" class="fc-ctrl-btn icon-only" aria-label="계산기 숨기기" title="숨기기">✕</button>
         </div>
@@ -601,6 +617,7 @@
               <span class="fc-follow-tag">화면 고정 · 드래그 이동</span>
             </div>
             <div class="fc-header-btns">
+              <button type="button" id="fcExpandedSaveBtn" class="fc-ctrl-btn primary" title="현재 계산 조건을 위 비교 리스트에 추가">+ 비교저장</button>
               <button type="button" id="fcResetPosBtn" class="fc-ctrl-btn hidden" title="우측 하단 기본 위치로 복귀">우측하단</button>
               <button type="button" id="fcFoldBtn" class="fc-ctrl-btn">— 접어두기</button>
               <button type="button" id="fcCloseBtn" class="fc-ctrl-btn icon-only" aria-label="닫기" title="닫기">✕</button>

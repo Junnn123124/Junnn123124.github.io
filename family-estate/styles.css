@@ -133,17 +133,19 @@ a:hover {
 }
 
 .profile-avatar {
-  width: 76px;
+  min-width: 76px;
   height: 76px;
+  padding: 0 12px;
   border-radius: 16px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 800;
   color: #ffffff;
   margin-bottom: 16px;
   background: var(--card-accent, var(--accent));
+  white-space: nowrap;
 }
 
 .profile-name {
@@ -378,17 +380,19 @@ a:hover {
 }
 
 .mini-avatar {
-  width: 42px;
+  min-width: 44px;
   height: 42px;
+  padding: 0 10px;
   border-radius: 10px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   font-weight: 800;
-  font-size: 15px;
+  font-size: 13.5px;
   color: #ffffff;
   background: var(--accent);
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .top-bar-title {
@@ -1251,11 +1255,170 @@ a:hover {
   right: 20px;
   bottom: 20px;
   z-index: 940;
-  width: 416px;
+  width: 426px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .floating-calc-dock.is-closed {
   width: auto;
+  align-items: flex-end;
+}
+
+/* Stacked Comparison List Tray ABOVE the Floating Popup */
+.fc-compare-tray {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-left: 3.5px solid var(--accent);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 30px rgba(25, 31, 40, 0.14);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+  max-height: 46vh;
+}
+.floating-calc-dock:not(.is-folded) .fc-compare-tray {
+  max-height: 185px;
+}
+
+.fc-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 12px;
+  background: #f8fbff;
+  border-bottom: 1px solid var(--border);
+}
+.fc-compare-tray.tray-body-collapsed .fc-compare-head {
+  border-bottom: none;
+}
+
+.fc-compare-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.fc-compare-head-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fc-compare-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  divide-y: 1px solid var(--border);
+}
+
+.fc-compare-empty {
+  padding: 10px 12px;
+  font-size: 11.8px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  background: var(--bg-surface);
+}
+
+.fc-compare-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  transition: background 0.12s;
+}
+.fc-compare-row:last-child {
+  border-bottom: none;
+}
+.fc-compare-row:hover {
+  background: #f8fbff;
+}
+.fc-compare-row.is-active-cmp {
+  background: #f4f8ff;
+}
+
+.fc-cmp-main {
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+.fc-cmp-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+.fc-cmp-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.fc-cmp-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fc-cmp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fc-cmp-monthly {
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.fc-cmp-del {
+  background: var(--bg-sub);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.fc-cmp-del:hover {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.btn-compare-card {
+  background: var(--bg-sub);
+  border: 1px solid var(--border-strong);
+  color: var(--text-sub);
+}
+.btn-compare-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.btn-compare-card.in-compare {
+  background: #f4f8ff;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .fc-launcher-pill {
@@ -1323,6 +1486,8 @@ a:hover {
   box-shadow: 0 18px 46px rgba(25, 31, 40, 0.20);
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
   max-height: calc(100vh - 36px);
   overflow: hidden;
 }
