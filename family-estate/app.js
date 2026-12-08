@@ -570,8 +570,8 @@
 
     kpi.innerHTML = `
       <div class="kpi-box"><div class="kpi-label">총 누적 로그인 기록</div><div class="kpi-val">${logs.length}건</div><div class="kpi-sub">PC 꺼짐 시간대 포함</div></div>
-      <div class="kpi-box"><div class="kpi-label">가족 1 섹션 접속</div><div class="kpi-val" style="color:#38bdf8;">${fam1Cnt}회</div><div class="kpi-sub">인천 신생아·신혼</div></div>
-      <div class="kpi-box"><div class="kpi-label">가족 2 섹션 접속</div><div class="kpi-val" style="color:#34d399;">${fam2Cnt}회</div><div class="kpi-sub">경기 중년부부</div></div>
+      <div class="kpi-box"><div class="kpi-label">가족 1 섹션 접속</div><div class="kpi-val accent-num">${fam1Cnt}회</div><div class="kpi-sub">인천 신생아·신혼</div></div>
+      <div class="kpi-box"><div class="kpi-label">가족 2 섹션 접속</div><div class="kpi-val accent-num">${fam2Cnt}회</div><div class="kpi-sub">경기 중년부부</div></div>
       <div class="kpi-box"><div class="kpi-label">내 전용 접속 / 최근시각</div><div class="kpi-val">${ownerCnt}회</div><div class="kpi-sub">${esc(latestStr)}</div></div>
     `;
 
@@ -1938,7 +1938,7 @@
         <div class="profile-name">${esc(m.name)}</div>
         ${m.tag ? `<span class="profile-tag">${esc(m.tag)}</span>` : ''}
         <div class="profile-desc">${esc(m.desc)}</div>
-        <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
+        <div class="profile-lock-pill">간단 비밀번호 입력</div>
       </div>
     `
       )
@@ -1995,7 +1995,7 @@
     $('currentPinVerifyInput').value = '';
     $('newPinInput').value = '';
     $('newPinConfirmInput').value = '';
-    $('changePinMsgBox').style.color = '#f87171';
+    $('changePinMsgBox').style.color = '#b91c1c';
     $('changePinMsgBox').textContent = '';
     $('changePinModalBackdrop').classList.remove('hidden');
     setTimeout(() => $('currentPinVerifyInput').focus(), 60);
@@ -2164,14 +2164,14 @@
     const wrap = $('monthlyExpenseRows');
     const fixedHtml =
       `
-      <div class="monthly-row" style="border-color:rgba(14,165,233,0.4);">
+      <div class="monthly-row auto-row">
         <span><b>① 월 은행 대출 이자금</b> (1회차 기준 · 자동계산)</span>
-        <input type="number" id="autoRowInterest" readonly tabindex="-1" style="background:#0f172a; color:#7dd3fc; font-weight:700;" />
+        <input type="number" id="autoRowInterest" readonly tabindex="-1" />
         <span style="font-size:11.5px; color:var(--text-muted);">만 원</span>
       </div>
-      <div class="monthly-row" style="border-color:rgba(16,185,129,0.4);">
+      <div class="monthly-row auto-row">
         <span><b>② 월 대출 원금 상환액</b> (내 자산 적립분 · 자동계산)</span>
-        <input type="number" id="autoRowPrincipal" readonly tabindex="-1" style="background:#0f172a; color:#6ee7b7; font-weight:700;" />
+        <input type="number" id="autoRowPrincipal" readonly tabindex="-1" />
         <span style="font-size:11.5px; color:var(--text-muted);">만 원</span>
       </div>
     ` +
@@ -2279,9 +2279,9 @@
       ${shortPct > 0 ? `<div class="ratio-seg-short" style="width:${shortPct}%;"></div>` : ''}
     `;
     $('resRatioLegend').innerHTML = `
-      <span>🟩 내 현금 투입: <b>${formatManwon(coveredEquity)} (${equityPct}%)</b></span>
-      <span>🟦 은행 대출금: <b>${formatManwon(res.actualLoanManwon)} (총비용의 ${loanPct}% · 매매가의 ${priceLtvActual}%)</b></span>
-      ${shortManwon > 0 ? `<span style="color:#fca5a5;">🟥 부족 현금: <b>${formatManwon(shortManwon)} (${shortPct}%)</b></span>` : ''}
+      <span>■ 내 현금 투입: <b>${formatManwon(coveredEquity)} (${equityPct}%)</b></span>
+      <span style="color:var(--accent);">■ 은행 대출금: <b>${formatManwon(res.actualLoanManwon)} (총비용의 ${loanPct}% · 매매가의 ${priceLtvActual}%)</b></span>
+      ${shortManwon > 0 ? `<span style="color:#b91c1c;">■ 부족 현금: <b>${formatManwon(shortManwon)} (${shortPct}%)</b></span>` : ''}
     `;
 
     $('resLoanAmount').textContent = `${formatManwon(res.actualLoanManwon)} (${priceLtvActual}%)`;
@@ -2438,10 +2438,10 @@
             <td><span class="rank-badge ${i < 3 ? 'top' + (i + 1) : ''}">${i + 1}순위</span></td>
             <td><b>${esc(meta.shortLabel)}</b> <span style="color:var(--text-muted); font-size:12px;">${esc(meta.label.replace(/^[^\(]+/, ''))}</span></td>
             <td>${meta.regulatedDefault ? '🟠 규제기준(시중 LTV 40%)' : '🟢 비규제(시중 LTV 70%)'}</td>
-            <td><b style="color:#38bdf8; font-size:14.5px;">${solved.maxPriceManwon > 0 ? '최대 ' + formatManwon(solved.maxPriceManwon) : '자본/대출조건 확인'}</b></td>
+            <td><b style="color:var(--accent); font-size:14.5px;">${solved.maxPriceManwon > 0 ? '최대 ' + formatManwon(solved.maxPriceManwon) : '자본/대출조건 확인'}</b></td>
             <td>${solved.calc ? formatManwon(solved.calc.actualLoanManwon) : '-'}</td>
             <td>${solved.calc ? formatManwon(solved.calc.requiredOwnCashManwon) : '-'}</td>
-            <td>총 ${regSales.length}건 중 <b style="color:#34d399;">조건부합 ${withinCnt}건</b></td>
+            <td>총 ${regSales.length}건 중 <b style="color:var(--accent);">조건부합 ${withinCnt}건</b></td>
           </tr>
         `;
       })
@@ -2627,8 +2627,8 @@
             </div>
             <div class="item-title">${esc(s.title)}</div>
             <div class="item-sub">${esc(s.org)} ${s.builder ? '· ' + esc(s.builder) : ''}</div>
-            <div style="font-size:13px; color:#fde68a;">
-              📅 공고일: <b>${esc(s.postedDate)}</b> · 청약접수: <b>${esc(s.applyPeriod)}</b>
+            <div class="date-meta-line">
+              공고일: <b>${esc(s.postedDate)}</b> · 청약접수: <b style="color:var(--accent);">${esc(s.applyPeriod)}</b>
             </div>
             <div class="elig-box">
               <div class="elig-badge">${esc(ev.badge)}</div>
@@ -2691,8 +2691,8 @@
             </div>
             <div class="item-title">${esc(r.title)}</div>
             <div class="item-sub">${esc(r.org)} · 상태: ${esc(r.status || '공고중')}</div>
-            <div style="font-size:13px; color:#7dd3fc;">
-              📅 게시: ${esc(r.postedDate || '-')} · 마감/일정: <b>${esc(r.closeDate || '공고문 참조')}</b>
+            <div class="date-meta-line">
+              게시: ${esc(r.postedDate || '-')} · 마감/일정: <b style="color:var(--accent);">${esc(r.closeDate || '공고문 참조')}</b>
             </div>
             <div class="elig-box">
               <div class="elig-detail" style="color:var(--text-sub);">${esc(noteText)}</div>
@@ -2734,9 +2734,9 @@
 
     loadProfilePrefs(profileData);
 
-    const meta = STATE.selectedProfileMeta || { avatarText: 'MY', accent: '#0ea5e9' };
+    const meta = STATE.selectedProfileMeta || { avatarText: 'MY', accent: '#1b64da' };
     $('wsAvatar').textContent = meta.avatarText;
-    $('wsAvatar').style.background = `linear-gradient(135deg, ${meta.accent}, #1e293b)`;
+    $('wsAvatar').style.background = meta.accent;
     $('wsTitle').textContent = profileData.profileTitle;
     $('wsSubtitle').textContent = profileData.subtitle;
 
@@ -2862,7 +2862,7 @@
       const confirmPin = $('newPinConfirmInput').value.trim();
       const msgBox = $('changePinMsgBox');
 
-      msgBox.style.color = '#f87171';
+      msgBox.style.color = '#b91c1c';
       if (newPin.length < 4 || newPin.length > 32) {
         msgBox.textContent = '새 비밀번호는 4자 이상 32자 이하로 입력해 주세요.';
         return;
@@ -2958,7 +2958,7 @@
         if (targetProfileId === STATE.unlockedProfile.profileId) {
           STATE.lastEnteredPin = newPin;
         }
-        msgBox.style.color = '#34d399';
+        msgBox.style.color = '#1b64da';
         msgBox.textContent = serverChanged
           ? '✅ 새 비밀번호로 서버 볼트(vaults.json) 재암호화가 완료되었습니다!'
           : '✅ 새 비밀번호로 암호화 적용 및 서버 동기화 예약이 완료되었습니다!';
@@ -2979,11 +2979,11 @@
       const enabled = $('adminNtfyEnableCheck').checked;
       const msg = $('adminNtfyStatusMsg');
       if (!/^[A-Za-z0-9_-]{6,64}$/.test(topic)) {
-        msg.style.color = '#f87171';
+        msg.style.color = '#b91c1c';
         msg.textContent = '토픽명은 영문·숫자·하이픈 6~64자로 입력해 주세요.';
         return;
       }
-      msg.style.color = '#7dd3fc';
+      msg.style.color = '#1b64da';
       msg.textContent = '전송 중...';
 
       const apiUrl = resolveServerApiUrl('/api/family/admin-ntfy');
@@ -3005,8 +3005,8 @@
             doneOnServer = true;
             p.auditConfig.ownerPrivateNtfyTopic = topic;
             p.auditConfig.ownerAlertTopic = enabled ? topic : '';
-            msg.style.color = '#34d399';
-            msg.textContent = '✅ 서버 저장 및 내 스마트폰 NTFY 테스트 푸시 발송 완료!';
+            msg.style.color = '#1b64da';
+            msg.textContent = '서버 저장 및 내 스마트폰 NTFY 테스트 푸시 발송 완료!';
           }
         } catch (e) {}
       }
@@ -3025,10 +3025,10 @@
             })
           });
           p.auditConfig.ownerAlertTopic = enabled ? topic : '';
-          msg.style.color = '#34d399';
-          msg.textContent = '✅ 내 스마트폰 NTFY 테스트 푸시 발송 완료!';
+          msg.style.color = '#1b64da';
+          msg.textContent = '내 스마트폰 NTFY 테스트 푸시 발송 완료!';
         } catch (e) {
-          msg.style.color = '#f87171';
+          msg.style.color = '#b91c1c';
           msg.textContent = 'NTFY 발송 실패: 네트워크를 확인해 주세요.';
         }
       }

@@ -14,25 +14,25 @@
   <main id="gateScreen" class="gate-screen">
     <h1 class="gate-title" style="margin-bottom:32px;">누가 이용하시나요?</h1>
     <div id="profileGrid" class="profile-grid" aria-label="프로필 선택">
-      <div class="profile-card" tabindex="0" role="button" data-pid="owner" style="--card-accent: #e50914;">
-        <div class="profile-avatar" style="--card-accent: #e50914;">MY</div>
+      <div class="profile-card" tabindex="0" role="button" data-pid="owner" style="--card-accent: #191f28;">
+        <div class="profile-avatar" style="--card-accent: #191f28;">MY</div>
         <div class="profile-name">내 전용</div>
         <div class="profile-desc">개인 맞춤 청약 · 매물 워크스페이스</div>
-        <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
+        <div class="profile-lock-pill">간단 비밀번호 입력</div>
       </div>
-      <div class="profile-card" tabindex="0" role="button" data-pid="family1" style="--card-accent: #0ea5e9;">
-        <div class="profile-avatar" style="--card-accent: #0ea5e9;">F1</div>
+      <div class="profile-card" tabindex="0" role="button" data-pid="family1" style="--card-accent: #1b64da;">
+        <div class="profile-avatar" style="--card-accent: #1b64da;">F1</div>
         <div class="profile-name">가족 1</div>
         <span class="profile-tag">인천 신생아 · 신혼부부 특례</span>
         <div class="profile-desc">신생아 특공·추첨·줍줍·임대 &amp; 디딤돌 매매 통합 분석</div>
-        <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
+        <div class="profile-lock-pill">간단 비밀번호 입력</div>
       </div>
-      <div class="profile-card" tabindex="0" role="button" data-pid="family2" style="--card-accent: #10b981;">
-        <div class="profile-avatar" style="--card-accent: #10b981;">F2</div>
+      <div class="profile-card" tabindex="0" role="button" data-pid="family2" style="--card-accent: #334155;">
+        <div class="profile-avatar" style="--card-accent: #334155;">F2</div>
         <div class="profile-name">가족 2</div>
         <span class="profile-tag">경기 중년부부 실거주 · 매매</span>
         <div class="profile-desc">실거주 갈아타기 매매 · 무통장 추첨/줍줍 · 세금/대출 분석</div>
-        <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
+        <div class="profile-lock-pill">간단 비밀번호 입력</div>
       </div>
     </div>
   </main>
@@ -134,11 +134,10 @@
         </div>
       </div>
       <div class="top-bar-actions">
-        <span id="connStatusPill" class="conn-pill">☁️ 24/7 고정링크 클라우드 모드</span>
-        <a href="./design-preview.html" class="btn btn-ghost btn-sm">🎨 디자인 10선 예시</a>
-        <button type="button" id="openChangePinBtn" class="btn btn-ghost btn-sm">🔑 비밀번호 변경</button>
-        <button type="button" id="jumpCalcBtn" class="btn btn-accent btn-sm">🧮 정밀 계산기</button>
-        <button type="button" id="switchProfileBtn" class="btn btn-ghost btn-sm">🔄 프로필 잠금/전환</button>
+        <span id="connStatusPill" class="conn-pill">24/7 고정링크 클라우드</span>
+        <button type="button" id="openChangePinBtn" class="btn btn-ghost btn-sm">비밀번호 변경</button>
+        <button type="button" id="jumpCalcBtn" class="btn btn-accent btn-sm">정밀 계산기</button>
+        <button type="button" id="switchProfileBtn" class="btn btn-ghost btn-sm">프로필 전환</button>
       </div>
     </header>
 
@@ -173,8 +172,8 @@
 
       <!-- Scenario Action Cards (Click to auto-search matching Subscriptions & General Sale Listings) -->
       <div style="margin-top:18px;">
-        <h3 style="font-size:15px; font-weight:800; color:#f8fafc; margin-bottom:4px;">
-          🧭 현재 내 조건 &amp; 상황별 가능한 실행 방법 (클릭하면 해당 상황 조건으로 매물·청약 즉시 검색)
+        <h3 style="font-size:15px; font-weight:800; color:var(--text-main); margin-bottom:4px;">
+          현재 내 조건 &amp; 상황별 가능한 실행 방법 (클릭하면 해당 상황 조건으로 매물·청약 즉시 검색)
         </h3>
         <p style="font-size:12.5px; color:var(--text-muted);">
           대출과 청약, 세법은 판단 기준이 서로 다를 수 있으므로 각 상황 카드를 눌러 가능한 청약 추첨건과 일반 매매 물건지를 각각 비교해 보세요.
@@ -375,8 +374,8 @@
 
             <!-- Didimdol Preferential Rate Options -->
             <div id="didimdolPrefBox" class="pref-checks">
-              <div style="font-weight:700; color:#7dd3fc; margin-bottom:2px;">
-                👶 신생아 특례 디딤돌 공식 우대금리 선택 (주택도시기금 고시 기준 · 하한 연 1.20%)
+              <div style="font-weight:700; color:var(--accent); margin-bottom:2px;">
+                신생아 특례 디딤돌 공식 우대금리 선택 (주택도시기금 고시 기준 · 하한 연 1.20%)
               </div>
               <div class="form-grid-2" style="margin-top:4px;">
                 <div>
@@ -485,7 +484,7 @@
               </div>
               <div class="kpi-box">
                 <div class="kpi-label">매달 예상 총 주거·생활 지출</div>
-                <div class="kpi-val" style="color:#34d399;" id="resTotalMonthlyOutflow">-</div>
+                <div class="kpi-val accent-num" id="resTotalMonthlyOutflow">-</div>
                 <div class="kpi-sub" id="resTotalMonthlyBreakdown">-</div>
               </div>
             </div>
@@ -534,7 +533,7 @@
               <span>로그인 시 내 폰으로 NTFY 푸시 받기</span>
             </label>
             <button type="button" id="saveAdminNtfyBtn" class="btn btn-primary btn-sm">💾 저장 및 테스트 알림 보내기</button>
-            <span id="adminNtfyStatusMsg" style="font-size:12.5px; color:#7dd3fc;"></span>
+            <span id="adminNtfyStatusMsg" style="font-size:12.5px; font-weight:600; color:var(--accent);"></span>
           </div>
         </div>
 
