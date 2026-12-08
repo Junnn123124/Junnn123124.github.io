@@ -19,7 +19,30 @@
     rentFilter: 'ALL',
     failedPinCount: 0,
     lockedUntilMs: 0,
-    decryptedAuditLogs: []
+    decryptedAuditLogs: [],
+    floatingCalc: {
+      viewState: 'folded', // 'folded' | 'expanded' | 'closed'
+      mode: 'SUBSCRIPTION', // 'SUBSCRIPTION' | 'SALE' | 'RENTAL'
+      activeCardId: '',
+      itemTitle: '',
+      itemSub: '',
+      regionKey: 'dongtan',
+      regulatedOverride: null,
+      exclusiveM2: 84,
+      priceConfirmed: true,
+      priceSourceNote: '',
+      officialUrl: '',
+      priceTypes: [],
+      selectedTypeIdx: 0,
+      livingMonthlyOverride: null,
+      rentalTypes: [],
+      rentDepositManwon: 5000,
+      rentOwnCashManwon: 5000,
+      rentMonthlyManwon: 15,
+      rentLoanRatePct: 2.5,
+      rentLivingManwon: 22,
+      customPos: null
+    }
   };
 
   function $(id) {
@@ -1666,14 +1689,24 @@
     const existDebt = Math.max(0, Number(inputs.existingAnnualDebtManwon) || 0);
     const termYears = Number(inputs.loanTermYears) || 30;
     const regionMeta =
-      (STATE.unlockedProfile.dataset.regions || []).find((r) => r.key === inputs.regionKey) || {
-        key: inputs.regionKey,
-        shortLabel: inputs.regionKey,
-        label: inputs.regionKey,
-        regulatedDefault: true,
-        regulationNote: ''
-      };
-    const isRegulated = Boolean(regionMeta.regulatedDefault);
+      (STATE.unlockedProfile.dataset.regions || []).find((r) => r.key === inputs.regionKey) ||
+      (inputs.regionKey === 'gyeonggi_etc'
+        ? {
+            key: 'gyeonggi_etc',
+            shortLabel: '경기 수도권',
+            label: '경기 기타 수도권 권역 (의정부·평택·시흥·의왕·군포 등)',
+            regulatedDefault: false,
+            regulationNote: '비규제지역 기준 시중은행 무주택 LTV 70% 적용 (규제 지정 구역은 LTV 40%)'
+          }
+        : {
+            key: inputs.regionKey,
+            shortLabel: inputs.regionKey,
+            label: inputs.regionKey,
+            regulatedDefault: true,
+            regulationNote: ''
+          });
+    const isRegulated =
+      typeof inputs.regulatedOverride === 'boolean' ? inputs.regulatedOverride : Boolean(regionMeta.regulatedDefault);
 
     let appliedRatePct = Number(inputs.bankRatePct) || 4.2;
     let rateExplanation = '';
@@ -2132,9 +2165,9 @@
     const p = STATE.unlockedProfile;
     const d = p.calculatorDefaults || {};
     const regSelect = $('calcRegionKey');
-    regSelect.innerHTML = (p.dataset.regions || [])
-      .map((r) => `<option value="${esc(r.key)}">${esc(r.label)}</option>`)
-      .join('');
+    regSelect.innerHTML =
+      (p.dataset.regions || []).map((r) => `<option value="${esc(r.key)}">${esc(r.label)}</option>`).join('') +
+      `<option value="gyeonggi_etc">경기 기타 수도권 권역 (의정부·평택·시흥·의왕·군포 등)</option>`;
 
     $('calcDealMode').value = d.dealMode || 'SALE';
     regSelect.value = d.regionKey || STATE.regionOrder[0] || 'incheon';
@@ -2200,6 +2233,7 @@
     wrap.innerHTML = fixedHtml;
     wrap.querySelectorAll('input[data-mexp], input[data-customidx]').forEach((inp) => {
       inp.addEventListener('input', () => {
+        STATE.floatingCalc.livingMonthlyOverride = null;
         if (inp.hasAttribute('data-customidx')) {
           const i = Number(inp.getAttribute('data-customidx'));
           if (STATE.customExpenses[i]) {
@@ -2212,6 +2246,7 @@
     });
     wrap.querySelectorAll('button[data-delcustom]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        STATE.floatingCalc.livingMonthlyOverride = null;
         const i = Number(btn.getAttribute('data-delcustom'));
         STATE.customExpenses.splice(i, 1);
         saveProfilePrefs();
@@ -2219,6 +2254,36 @@
         renderCalculatorResults();
       });
     });
+  }
+
+  function computeMainNonLoanMonthlySum() {
+    const baseMonthly = readBaseMonthlyFieldValues();
+    const sum =
+      Object.values(baseMonthly).reduce((a, b) => a + b, 0) +
+      STATE.customExpenses.reduce((a, c) => a + (Number(c.val) || 0), 0);
+    return Number(sum.toFixed(1));
+  }
+
+  function getEffectiveLivingMonthlySum() {
+    if (STATE.floatingCalc.livingMonthlyOverride !== null && Number.isFinite(STATE.floatingCalc.livingMonthlyOverride)) {
+      return Math.max(0, Number(STATE.floatingCalc.livingMonthlyOverride.toFixed(1)));
+    }
+    return computeMainNonLoanMonthlySum();
+  }
+
+  function inferSubscriptionRegulated(subItem) {
+    const rk = subItem.regionKey || '';
+    const addr = `${subItem.region || ''} ${subItem.title || ''} ${subItem.supplyLocation || ''}`;
+    if (rk === 'incheon' || rk === 'gimpo' || rk === 'gyeonggi_etc') return false;
+    if (rk === 'yongin') {
+      return /수지구|기흥구|풍덕천|죽전|성복|신봉|동천|보정|구갈|신갈/.test(addr);
+    }
+    if (rk === 'dongtan') {
+      if (/향남|봉담|남양|우정|팔탄|마도|송산|병점/.test(addr)) return false;
+      return true;
+    }
+    if (['seoul', 'hanam', 'seongnam', 'gwangmyeong'].includes(rk)) return true;
+    return false;
   }
 
   function readBaseMonthlyFieldValues() {
@@ -2405,6 +2470,455 @@
     `;
 
     renderSalesTab(inputs);
+    renderSubscriptionsTab(inputs);
+    refreshFloatingCalcDisplay();
+  }
+
+  /* ========================================================================
+     5B. SCROLL-FOLLOWING COLLAPSIBLE FLOATING AUTO-CALCULATOR ENGINE
+     ======================================================================== */
+  function setFloatingViewState(nextState) {
+    const dock = $('floatingCalcDock');
+    if (!dock) return;
+    STATE.floatingCalc.viewState = nextState;
+    dock.classList.toggle('is-folded', nextState === 'folded');
+    dock.classList.toggle('is-closed', nextState === 'closed');
+
+    $('fcLauncherBtn').classList.toggle('hidden', nextState !== 'closed');
+    $('fcFoldedBar').classList.toggle('hidden', nextState !== 'folded');
+    $('fcExpandedPanel').classList.toggle('hidden', nextState !== 'expanded');
+
+    if (nextState !== 'expanded' && STATE.floatingCalc.customPos) {
+      // Keep folded bar / launcher pill cleanly anchored at bottom-right so it never floats awkwardly mid-screen
+      dock.style.left = '';
+      dock.style.top = '';
+      dock.style.right = '';
+      dock.style.bottom = '';
+    } else if (nextState === 'expanded' && STATE.floatingCalc.customPos) {
+      applyFloatingCustomPosition(STATE.floatingCalc.customPos.left, STATE.floatingCalc.customPos.top);
+    }
+  }
+
+  function resetFloatingPositionToCorner() {
+    STATE.floatingCalc.customPos = null;
+    const dock = $('floatingCalcDock');
+    if (dock) {
+      dock.style.left = '';
+      dock.style.top = '';
+      dock.style.right = '';
+      dock.style.bottom = '';
+    }
+    const rst = $('fcResetPosBtn');
+    if (rst) rst.classList.add('hidden');
+  }
+
+  function applyFloatingCustomPosition(rawLeft, rawTop) {
+    const dock = $('floatingCalcDock');
+    if (!dock || window.innerWidth <= 600) return;
+    const rect = dock.getBoundingClientRect();
+    const w = rect.width || 416;
+    const h = Math.min(rect.height || 520, window.innerHeight - 24);
+    const clampedLeft = Math.max(8, Math.min(window.innerWidth - w - 8, Math.round(rawLeft)));
+    const clampedTop = Math.max(8, Math.min(window.innerHeight - Math.min(h, 140) - 8, Math.round(rawTop)));
+    STATE.floatingCalc.customPos = { left: clampedLeft, top: clampedTop };
+    dock.style.left = `${clampedLeft}px`;
+    dock.style.top = `${clampedTop}px`;
+    dock.style.right = 'auto';
+    dock.style.bottom = 'auto';
+    const rst = $('fcResetPosBtn');
+    if (rst) rst.classList.remove('hidden');
+  }
+
+  function updateActiveCardHighlight() {
+    const activeId = STATE.floatingCalc.activeCardId || '';
+    document.querySelectorAll('.item-card[data-calcitem]').forEach((el) => {
+      el.classList.toggle('active-calc-card', Boolean(activeId) && el.getAttribute('data-calcitem') === activeId);
+    });
+  }
+
+  function openFloatingCalcForSubscription(subItem) {
+    if (!subItem) return;
+    const fc = STATE.floatingCalc;
+    fc.mode = 'SUBSCRIPTION';
+    fc.activeCardId = subItem.id;
+    fc.itemTitle = subItem.title;
+    fc.itemSub = [subItem.org, subItem.supplyLocation || subItem.region, subItem.moveInYm ? `입주예정 ${subItem.moveInYm}` : '']
+      .filter(Boolean)
+      .join(' · ');
+    fc.regionKey = subItem.regionKey || 'dongtan';
+    fc.regulatedOverride = inferSubscriptionRegulated(subItem);
+    fc.priceConfirmed = Boolean(subItem.priceConfirmed);
+    fc.priceSourceNote = subItem.priceSourceNote || '모집공고문 기준';
+    fc.officialUrl = subItem.noticePdfUrl || subItem.url || '';
+
+    const pTypes = Array.isArray(subItem.priceTypes) ? subItem.priceTypes : [];
+    fc.priceTypes = pTypes;
+
+    let defaultIdx = 0;
+    if (pTypes.length > 0 && subItem.representativeType) {
+      const idx = pTypes.findIndex(
+        (t) => t.shortType === subItem.representativeType && t.priceManwon === subItem.representativePriceManwon
+      );
+      if (idx >= 0) defaultIdx = idx;
+    }
+    fc.selectedTypeIdx = defaultIdx;
+
+    const chosenType = pTypes[defaultIdx] || null;
+    const targetPrice = chosenType && chosenType.priceManwon > 0 ? chosenType.priceManwon : subItem.representativePriceManwon || 50000;
+    const targetM2 = chosenType && chosenType.exclusiveM2 ? chosenType.exclusiveM2 : subItem.representativeM2 || 84;
+    fc.exclusiveM2 = targetM2;
+
+    // Sync into main calculator inputs so all calculations share one source of truth
+    $('calcDealMode').value = 'SUBSCRIPTION';
+    if ($('calcRegionKey').querySelector(`option[value="${fc.regionKey}"]`)) {
+      $('calcRegionKey').value = fc.regionKey;
+    }
+    $('calcPriceManwon').value = targetPrice;
+    $('calcExclusiveM2').value = Number(targetM2.toFixed(2));
+    $('calcCustomLoanOverride').value = 0;
+
+    setFloatingViewState('expanded');
+    renderCalculatorResults();
+    updateActiveCardHighlight();
+  }
+
+  function openFloatingCalcForSale(saleItem) {
+    if (!saleItem) return;
+    const fc = STATE.floatingCalc;
+    fc.mode = 'SALE';
+    fc.activeCardId = saleItem.id;
+    fc.itemTitle = saleItem.complexName;
+    fc.itemSub = `${saleItem.address}${saleItem.dongFloor ? ' · ' + saleItem.dongFloor : ''} · 전용 ${saleItem.exclusiveM2}㎡(${saleItem.pyeong}평)`;
+    fc.regionKey = saleItem.regionKey;
+    fc.regulatedOverride = typeof saleItem.regulated === 'boolean' ? saleItem.regulated : null;
+    fc.exclusiveM2 = saleItem.exclusiveM2 || 84;
+    fc.priceConfirmed = true;
+    fc.priceSourceNote = `${saleItem.platform} 실시간 매물 호가 (${saleItem.priceLabel}) · 전용 ${saleItem.exclusiveM2}㎡`;
+    fc.officialUrl = saleItem.url || '';
+    fc.priceTypes = [];
+    fc.selectedTypeIdx = 0;
+
+    $('calcDealMode').value = 'SALE';
+    if ($('calcRegionKey').querySelector(`option[value="${fc.regionKey}"]`)) {
+      $('calcRegionKey').value = fc.regionKey;
+    }
+    $('calcPriceManwon').value = saleItem.priceManwon;
+    $('calcExclusiveM2').value = saleItem.exclusiveM2 || 84;
+    $('calcCustomLoanOverride').value = 0;
+
+    setFloatingViewState('expanded');
+    renderCalculatorResults();
+    updateActiveCardHighlight();
+  }
+
+  function openFloatingCalcForRental(rentItem) {
+    if (!rentItem) return;
+    const fc = STATE.floatingCalc;
+    fc.mode = 'RENTAL';
+    fc.activeCardId = rentItem.id;
+    fc.itemTitle = rentItem.title;
+    fc.itemSub = `${rentItem.org} · ${rentItem.category} (${rentItem.region})`;
+    fc.officialUrl = rentItem.url || '';
+    fc.priceConfirmed = Boolean(rentItem.rentalPriceConfirmed);
+    fc.priceSourceNote =
+      rentItem.rentalPriceSourceNote ||
+      `${rentItem.org} 모집공고문 단지별 임대조건표 확인 (아래 칸에 보증금·월임대료 입력 시 즉시 계산)`;
+
+    const rTypes = Array.isArray(rentItem.rentalTypes) ? rentItem.rentalTypes : [];
+    fc.rentalTypes = rTypes;
+    fc.selectedTypeIdx = 0;
+
+    const mainCash = Number($('calcOwnCashManwon').value) || 7000;
+    fc.rentOwnCashManwon = mainCash;
+
+    if (rTypes.length > 0) {
+      fc.rentDepositManwon = rTypes[0].depositManwon || 0;
+      fc.rentMonthlyManwon = rTypes[0].monthlyRentManwon || 0;
+    } else {
+      fc.rentDepositManwon = 5000;
+      fc.rentMonthlyManwon = 18;
+    }
+    fc.rentLivingManwon = 22;
+
+    $('fcRentDepositInput').value = fc.rentDepositManwon;
+    $('fcRentOwnCashInput').value = fc.rentOwnCashManwon;
+    $('fcRentMonthlyInput').value = fc.rentMonthlyManwon;
+    $('fcRentRateInput').value = fc.rentLoanRatePct;
+    $('fcRentLivingInput').value = fc.rentLivingManwon;
+
+    setFloatingViewState('expanded');
+    refreshFloatingCalcDisplay();
+    updateActiveCardHighlight();
+  }
+
+  function refreshFloatingCalcDisplay() {
+    const dock = $('floatingCalcDock');
+    if (!dock || !STATE.unlockedProfile) return;
+
+    const fc = STATE.floatingCalc;
+    const isRental = fc.mode === 'RENTAL';
+
+    $('fcPurchaseFields').classList.toggle('hidden', isRental);
+    $('fcRentalFields').classList.toggle('hidden', !isRental);
+
+    const linkBtn = $('fcOfficialLinkBtn');
+    if (fc.officialUrl) {
+      linkBtn.href = fc.officialUrl;
+      linkBtn.textContent =
+        fc.mode === 'SUBSCRIPTION'
+          ? /getAtchmnfl\.do|\.pdf/i.test(fc.officialUrl)
+            ? '모집공고문 PDF ↗'
+            : '청약 공고문 ↗'
+          : fc.mode === 'RENTAL'
+          ? '임대 공고문 ↗'
+          : '실매물 원문 ↗';
+      linkBtn.classList.remove('hidden');
+    } else {
+      linkBtn.classList.add('hidden');
+    }
+
+    if (isRental) {
+      $('fcModeBadge').textContent = '공공임대·월세';
+      $('fcSubScheduleWrap').classList.add('hidden');
+      $('fcCapSwitchPrompt').classList.add('hidden');
+
+      $('fcTargetTitle').textContent = fc.itemTitle || '공공임대 월지출 계산';
+      $('fcTargetSub').textContent = fc.itemSub || '임대보증금 대출이자 + 월임대료 + 관리비 합산';
+
+      const rTypes = fc.rentalTypes || [];
+      if (rTypes.length > 1) {
+        $('fcTypeWrap').classList.remove('hidden');
+        $('fcTypeSelect').innerHTML = rTypes
+          .map(
+            (rt, idx) =>
+              `<option value="${idx}" ${idx === fc.selectedTypeIdx ? 'selected' : ''}>${esc(rt.shortType)} (전용 ${rt.exclusiveM2}㎡) — 보증금 ${formatManwon(rt.depositManwon)} / 월 ${rt.monthlyRentManwon}만</option>`
+          )
+          .join('');
+      } else {
+        $('fcTypeWrap').classList.add('hidden');
+      }
+
+      const unconf = $('fcUnconfirmedBanner');
+      if (!fc.priceConfirmed) {
+        unconf.classList.remove('hidden');
+        unconf.innerHTML =
+          `ℹ️ 이 임대공고는 단지·계층별 보증금과 월임대료가 첨부 공고문(PDF/한글) 표로만 제공되어 임의 추측하지 않았습니다. 공고문 확인 후 아래 <b>임대보증금·월임대료</b>를 입력하시면 즉시 계산됩니다.`;
+      } else {
+        unconf.classList.add('hidden');
+      }
+
+      const dep = Math.max(0, Number($('fcRentDepositInput').value) || 0);
+      const own = Math.max(0, Number($('fcRentOwnCashInput').value) || 0);
+      const mRent = Math.max(0, Number($('fcRentMonthlyInput').value) || 0);
+      const rate = Math.max(0, Number($('fcRentRateInput').value) || 0);
+      const liv = Math.max(0, Number($('fcRentLivingInput').value) || 0);
+
+      const neededLoan = Math.max(0, dep - own);
+      const depInterestMonthly = Number(((neededLoan * (rate / 100)) / 12).toFixed(1));
+      const totalRentMonthly = Number((depInterestMonthly + mRent + liv).toFixed(1));
+      const wonTotal = Math.round(totalRentMonthly * 10000);
+
+      $('fcHeroLabel').textContent = '매달 예상 총 임대·주거 지출액';
+      $('fcHeroMonthlyTotal').textContent = `월 ${totalRentMonthly.toFixed(1)}만 원`;
+      $('fcHeroWonSub').textContent = `약 ${wonTotal.toLocaleString()}원 / 월 (보증금 ${formatManwon(dep)} 기준)`;
+
+      $('fcBreakK1').textContent = '① 보증금 대출이자';
+      $('fcBreakInterest').textContent = `${depInterestMonthly.toFixed(1)}만`;
+      $('fcBreakRateSub').textContent = neededLoan > 0 ? `대출 ${formatManwon(neededLoan)} · 연 ${rate.toFixed(2)}%` : '보증금 대출 0원';
+
+      $('fcBreakK2').textContent = '② 월 임대료';
+      $('fcBreakPrincipal').textContent = `${mRent.toFixed(1)}만`;
+      $('fcBreakPrinSub').textContent = '매월 납부 임대료';
+
+      $('fcBreakK3').textContent = '③ 관리비·공과금';
+      $('fcBreakLiving').textContent = `${liv.toFixed(1)}만`;
+
+      const eqPct = dep > 0 ? Math.min(100, Number(((Math.min(own, dep) / dep) * 100).toFixed(1))) : 100;
+      const lnPct = Math.max(0, Number((100 - eqPct).toFixed(1)));
+      $('fcMiniRatioBar').innerHTML = `
+        <div class="ratio-seg-equity" style="width:${eqPct}%;"></div>
+        <div class="ratio-seg-loan" style="width:${lnPct}%;"></div>
+      `;
+      $('fcEquityLine1').innerHTML =
+        neededLoan === 0
+          ? `🟢 보유 현금(${formatManwon(own)})으로 임대보증금 전액 충당 (추가 대출 불필요)`
+          : `🔵 임대보증금 ${formatManwon(dep)} 중 내 현금 ${formatManwon(own)} + 보증금대출 ${formatManwon(neededLoan)} 기준`;
+      $('fcEquityLine2').textContent = `보증금은 퇴거 시 반환되는 자산이며, 매달 소멸성 주거비는 ${(depInterestMonthly + mRent + liv).toFixed(1)}만 원입니다.`;
+
+      $('fcBasisBody').innerHTML = `
+        <ul>
+          <li><b>임대조건 출처:</b> ${esc(fc.priceSourceNote)}</li>
+          <li><b>보증금 대출이자 산식:</b> <code>보증금 부족분 ${neededLoan.toLocaleString()}만 원 × (연 ${rate.toFixed(2)}% ÷ 12개월) = 월 ${depInterestMonthly.toFixed(2)}만 원</code></li>
+          <li><b>월 총지출 합산:</b> <code>보증금이자 ${depInterestMonthly.toFixed(1)}만 + 월임대료 ${mRent.toFixed(1)}만 + 관리·공과금 ${liv.toFixed(1)}만 = 월 ${totalRentMonthly.toFixed(1)}만 원</code></li>
+        </ul>
+      `;
+
+      $('fcFoldedTitle').textContent = `🧮 ${fc.itemTitle}`;
+      $('fcFoldedAmount').textContent = `임대 월 총지출: 월 ${totalRentMonthly.toFixed(1)}만 원 (임대료 ${mRent.toFixed(1)}만 + 이자 ${depInterestMonthly.toFixed(1)}만)`;
+      return;
+    }
+
+    // PURCHASE MODES: SUBSCRIPTION or SALE
+    const mainInputs = readCurrentCalculatorInputs();
+    const effDealMode = fc.activeCardId ? fc.mode : mainInputs.dealMode;
+    const effRegKey = fc.activeCardId && fc.regionKey ? fc.regionKey : mainInputs.regionKey;
+    const effM2 = fc.activeCardId && fc.exclusiveM2 ? fc.exclusiveM2 : mainInputs.exclusiveM2;
+
+    $('fcModeBadge').textContent = effDealMode === 'SUBSCRIPTION' ? '청약·분양·줍줍' : '일반 실매물 매매';
+    $('fcPriceLabel').textContent = effDealMode === 'SUBSCRIPTION' ? '공식 분양가 (만원)' : '매물 매매가 (만원)';
+
+    if (fc.activeCardId && fc.itemTitle) {
+      const pTypes = fc.priceTypes || [];
+      const curType = pTypes[fc.selectedTypeIdx];
+      const typeSuffix = curType ? ` (${curType.shortType})` : '';
+      $('fcTargetTitle').textContent = `${fc.itemTitle}${typeSuffix}`;
+      $('fcTargetSub').textContent = fc.itemSub;
+    } else {
+      $('fcTargetTitle').textContent = '내 기본 조건 월지출 시뮬레이션 (카드를 클릭하면 단지 자동 입력)';
+      $('fcTargetSub').textContent = '청약·줍줍 또는 매물 카드를 클릭하면 해당 단지 분양가·면적이 즉시 반영됩니다';
+    }
+
+    // Multi-type selector for subscriptions
+    const pTypes = fc.priceTypes || [];
+    if (effDealMode === 'SUBSCRIPTION' && pTypes.length > 0) {
+      $('fcTypeWrap').classList.remove('hidden');
+      $('fcTypeSelect').innerHTML = pTypes
+        .map((pt, idx) => {
+          const pTxt = pt.priceManwon > 0 ? formatManwon(pt.priceManwon) : '공고문 확인';
+          const hhTxt = pt.households > 0 ? ` · ${pt.households}세대` : '';
+          return `<option value="${idx}" ${idx === fc.selectedTypeIdx ? 'selected' : ''}>${esc(pt.shortType)} (전용 ${Number(pt.exclusiveM2).toFixed(2)}㎡${hhTxt}) — ${pTxt}</option>`;
+        })
+        .join('');
+    } else {
+      $('fcTypeWrap').classList.add('hidden');
+    }
+
+    const unconf = $('fcUnconfirmedBanner');
+    if (fc.activeCardId && !fc.priceConfirmed) {
+      unconf.classList.remove('hidden');
+      unconf.innerHTML =
+        `ℹ️ 공고문 HTML에 숫자 분양가 표가 없어 추측하지 않았습니다. 첨부 공고문 PDF의 분양가(만원)를 아래 칸에 입력하시면 즉시 계산됩니다.`;
+    } else {
+      unconf.classList.add('hidden');
+    }
+
+    const livingMonthly = getEffectiveLivingMonthlySum();
+
+    // Sync quick controls display from main calculator inputs (without firing events)
+    if (document.activeElement !== $('fcPriceInput')) $('fcPriceInput').value = mainInputs.priceManwon;
+    if (document.activeElement !== $('fcOwnCashInput')) $('fcOwnCashInput').value = mainInputs.ownCashManwon;
+    $('fcLoanProductSelect').value = mainInputs.loanProduct;
+    if (document.activeElement !== $('fcLivingCostInput')) $('fcLivingCostInput').value = livingMonthly;
+    if (document.activeElement !== $('fcRateInput')) $('fcRateInput').value = mainInputs.bankRatePct;
+    $('fcTermSelect').value = String(mainInputs.loanTermYears);
+
+    const isDidimdol = mainInputs.loanProduct === 'NEWBORN_DIDIMDOL';
+    const isNoLoan = mainInputs.loanProduct === 'NO_LOAN' || mainInputs.loanProduct === 'FAM2_KEEP_NO_LOAN';
+    $('fcManualRateWrap').classList.toggle('hidden', isDidimdol || isNoLoan);
+
+    const calcArg = Object.assign({}, mainInputs, {
+      dealMode: effDealMode,
+      regionKey: effRegKey,
+      exclusiveM2: effM2,
+      regulatedOverride: fc.activeCardId ? fc.regulatedOverride : null
+    });
+    const res = runFullZeroGuessCalculation(calcArg);
+
+    const totalMonthly = Number((res.firstMonthPaymentManwon + livingMonthly).toFixed(1));
+    const wonTotal = Math.round(totalMonthly * 10000);
+
+    $('fcHeroLabel').textContent =
+      effDealMode === 'SUBSCRIPTION'
+        ? '입주 후 매달 예상 총 지출액 (잔금대출 원리금 + 관리·세금)'
+        : '매수 후 매달 예상 총 지출액 (주담대 원리금 + 관리·세금)';
+    $('fcHeroMonthlyTotal').textContent = `월 ${totalMonthly.toFixed(1)}만 원`;
+    $('fcHeroWonSub').textContent = `약 ${wonTotal.toLocaleString()}원 / 월 (분양/매매가 ${formatManwon(res.priceManwon)} · 전용 ${Number(res.exclusiveM2).toFixed(1)}㎡)`;
+
+    $('fcBreakK1').textContent = '① 월 은행이자';
+    $('fcBreakInterest').textContent = `${res.firstMonthInterestManwon.toFixed(1)}만`;
+    $('fcBreakRateSub').textContent =
+      res.actualLoanManwon > 0 ? `연 ${res.appliedRatePct.toFixed(2)}% (5년평균 ${res.avg5YrMonthlyInterestManwon.toFixed(1)}만)` : '대출 0원 (이자 0)';
+
+    $('fcBreakK2').textContent = '② 월 원금상환';
+    $('fcBreakPrincipal').textContent = `${res.firstMonthPrincipalManwon.toFixed(1)}만`;
+    $('fcBreakPrinSub').textContent = `${mainInputs.loanTermYears}년 ${mainInputs.repayMethod === 'EQUAL_PRINCIPAL' ? '원금균등' : '원리금균등'}`;
+
+    $('fcBreakK3').textContent = '③ 관리·공과·세금';
+    $('fcBreakLiving').textContent = `${livingMonthly.toFixed(1)}만`;
+
+    // Check if Didimdol / Bogeumjari statutory cap caused 0 loan on an expensive/large unit -> offer 1-click switch to commercial mortgage
+    const capPrompt = $('fcCapSwitchPrompt');
+    const hitDidimdolCap = isDidimdol && (res.priceManwon > 90000 || res.exclusiveM2 > 85.0);
+    const hitBogeumCap = mainInputs.loanProduct === 'BOGEUMJARI' && res.priceManwon > 60000;
+    if (hitDidimdolCap || hitBogeumCap) {
+      const bankPreview = runFullZeroGuessCalculation(Object.assign({}, calcArg, { loanProduct: 'BANK_MORTGAGE' }));
+      const bankTotalM = Number((bankPreview.firstMonthPaymentManwon + livingMonthly).toFixed(1));
+      capPrompt.classList.remove('hidden');
+      capPrompt.innerHTML = `
+        <div>⚠️ 이 단지는 <b>${hitDidimdolCap ? '신생아 특례 디딤돌 상한(9억·전용 85㎡ 이하)' : '보금자리론 상한(6억 이하)'}</b>을 초과하여 현재 정책대출이 0원으로 계산되었습니다.</div>
+        <button type="button" id="fcSwitchToBankBtn" class="btn btn-accent btn-sm" style="width:100%;">
+          ⚡ 시중은행 주담대(한도 ${formatManwon(bankPreview.actualLoanManwon)} · 월 총지출 ${bankTotalM.toFixed(1)}만)로 전환 계산
+        </button>
+      `;
+      const swBtn = $('fcSwitchToBankBtn');
+      if (swBtn) {
+        swBtn.addEventListener('click', () => {
+          $('calcLoanProduct').value = 'BANK_MORTGAGE';
+          renderCalculatorResults();
+        });
+      }
+    } else {
+      capPrompt.classList.add('hidden');
+    }
+
+    const totalNeed = Math.max(1, res.grandTotalNeededManwon);
+    const covEq = Math.min(res.ownCashManwon, res.requiredOwnCashManwon);
+    const eqPct = Number(((covEq / totalNeed) * 100).toFixed(1));
+    const lnPct = Number(((res.actualLoanManwon / totalNeed) * 100).toFixed(1));
+    const shMan = Math.max(0, res.requiredOwnCashManwon - res.ownCashManwon);
+    const shPct = Number(((shMan / totalNeed) * 100).toFixed(1));
+
+    $('fcMiniRatioBar').innerHTML = `
+      <div class="ratio-seg-equity" style="width:${eqPct}%;"></div>
+      <div class="ratio-seg-loan" style="width:${lnPct}%;"></div>
+      ${shPct > 0 ? `<div class="ratio-seg-short" style="width:${shPct}%;"></div>` : ''}
+    `;
+
+    if (res.cashSurplusOrShortfallManwon >= 0) {
+      $('fcEquityLine1').innerHTML = `🟢 <b>내 보유현금(${formatManwon(res.ownCashManwon)}) 내 매수·입주 가능!</b> (+${formatManwon(res.cashSurplusOrShortfallManwon)} 여유)`;
+    } else {
+      $('fcEquityLine1').innerHTML = `🔴 최대대출(${formatManwon(res.actualLoanManwon)}) 적용 후 <b>현금 ${formatManwon(Math.abs(res.cashSurplusOrShortfallManwon))} 추가 필요</b>`;
+    }
+    $('fcEquityLine2').textContent = `적용 대출금 ${formatManwon(res.actualLoanManwon)} + 실필요 자기자본 ${formatManwon(res.requiredOwnCashManwon)} (취득세·부대비용 ${formatManwon(res.taxes.totalAcqExtrasManwon)} 포함)`;
+
+    if (effDealMode === 'SUBSCRIPTION') {
+      $('fcSubScheduleWrap').classList.remove('hidden');
+      const down10 = Math.round(res.priceManwon * 0.1);
+      const mid60 = Math.round(res.priceManwon * 0.6);
+      const bal30 = res.priceManwon - down10 - mid60;
+      $('fcSubDown10').textContent = formatManwon(down10);
+      $('fcSubMid60').textContent = formatManwon(mid60);
+      $('fcSubBal30').textContent = formatManwon(bal30 + Math.round(res.taxes.totalAcqExtrasManwon));
+    } else {
+      $('fcSubScheduleWrap').classList.add('hidden');
+    }
+
+    $('fcBasisBody').innerHTML = `
+      <ul>
+        <li><b>가격·면적 근거:</b> ${esc(fc.priceSourceNote || `${res.regionMeta.shortLabel} 전용 ${res.exclusiveM2}㎡ 입력가 기준`)}</li>
+        <li><b>적용 금리 근거:</b> ${esc(res.rateExplanation)}</li>
+        <li><b>대출한도(${formatManwon(res.maxAllowedLoanManwon)}) 근거:</b> ${esc(res.limitBottleneckNote)} (${res.isRegulated ? '규제기준 LTV' : '비규제 LTV'} 반영)</li>
+        <li><b>첫 달 월지출 산식:</b> <code>이자 ${res.firstMonthInterestManwon.toFixed(1)}만 + 원금 ${res.firstMonthPrincipalManwon.toFixed(1)}만 + 관리·공과·보유세 ${livingMonthly.toFixed(1)}만 = 월 ${totalMonthly.toFixed(1)}만 원</code></li>
+        <li><b>취득세·부대비용:</b> 취득세 등 <code>${res.taxes.totalTaxManwon}만</code> (${esc(res.taxes.formulaDesc)}) + ${effDealMode === 'SUBSCRIPTION' ? '분양 직계약 복비 0원' : `중개보수 ${res.taxes.totalBrokerManwon}만`} + 인지·등기예비비 <code>${(res.taxes.stampTaxManwon + res.taxes.regLegalReserveManwon).toFixed(1)}만</code></li>
+      </ul>
+    `;
+
+    const foldedLabel =
+      fc.activeCardId && fc.itemTitle
+        ? `🧮 ${fc.itemTitle}${pTypes[fc.selectedTypeIdx] ? ' (' + pTypes[fc.selectedTypeIdx].shortType + ')' : ''}`
+        : '🧮 월지출 자동 계산기 (카드를 누르면 단지 자동 계산)';
+    $('fcFoldedTitle').textContent = foldedLabel;
+    $('fcFoldedAmount').textContent = `월 예상 총지출: 월 ${totalMonthly.toFixed(1)}만 원 (이자 ${res.firstMonthInterestManwon.toFixed(1)}만 + 원금·관리비 ${(res.firstMonthPrincipalManwon + livingMonthly).toFixed(1)}만)`;
   }
 
   function renderSalesTab(calcInputs) {
@@ -2501,6 +3015,8 @@
       return;
     }
 
+    const livingMonthlySum = getEffectiveLivingMonthlySum();
+
     grid.innerHTML = filtered
       .slice(0, 120)
       .map((item) => {
@@ -2509,6 +3025,7 @@
           Object.assign({}, inputs, {
             dealMode: 'SALE',
             regionKey: item.regionKey,
+            regulatedOverride: typeof item.regulated === 'boolean' ? item.regulated : null,
             priceManwon: item.priceManwon,
             exclusiveM2: item.exclusiveM2 || 84,
             customLoanOverride: 0
@@ -2522,8 +3039,11 @@
             ? `<span class="tag-pill info">🟡 조율 사정권 (부족 ${formatManwon(Math.abs(diff))})</span>`
             : `<span class="tag-pill urgent">⚪ 추가자본 ${formatManwon(Math.abs(diff))} 필요</span>`;
 
+        const totalMonthly = Number((sim.firstMonthPaymentManwon + livingMonthlySum).toFixed(1));
+        const isActiveCard = STATE.floatingCalc.activeCardId === item.id;
+
         return `
-          <article class="item-card">
+          <article class="item-card clickable-calc-card ${isActiveCard ? 'active-calc-card' : ''}" data-calcitem="${esc(item.id)}" data-calckind="SALE">
             <div class="item-card-top">
               <span class="rank-badge ${rank <= 3 ? 'top' + rank : ''}">${rank}순위 ${esc(item.regionShort)}</span>
               <span style="font-size:12px; color:var(--text-muted);">${esc(item.platform)} · ${item.houseType === 'VILLA' ? '연립/빌라' : '아파트'}</span>
@@ -2534,14 +3054,20 @@
               <div class="price-highlight">매매 ${esc(item.priceLabel)}</div>
               ${affordTag}
             </div>
+            <div class="card-monthly-preview">
+              <div class="card-mp-left">
+                <div class="card-mp-label">대출 ${formatManwon(sim.actualLoanManwon)} (연 ${sim.appliedRatePct.toFixed(2)}%)</div>
+                <div class="card-mp-price">실필요현금 ${formatManwon(sim.requiredOwnCashManwon)}</div>
+                <div class="card-mp-sub">클릭하면 플로팅 계산기 팝업이 열립니다</div>
+              </div>
+              <div class="card-mp-right">
+                <span class="card-mp-pill">월 ${totalMonthly.toFixed(1)}만 원</span>
+                <div class="card-mp-int">이자 ${sim.firstMonthInterestManwon.toFixed(1)}만 + 원금·관리비</div>
+              </div>
+            </div>
             <div style="display:flex; flex-wrap:wrap; gap:5px;">
               ${item.newbornDidimdolEligible && p.profileId === 'family1' ? '<span class="tag-pill info">👶 신생아특례 디딤돌 적격(9억·85㎡↓)</span>' : ''}
               ${item.incheon1PctEligible && p.profileId === 'family1' ? '<span class="tag-pill primary">💎 인천 1.0 이자지원 중복대상(6억↓)</span>' : ''}
-            </div>
-            <div class="elig-box">
-              <div><b>적용 대출금:</b> ${formatManwon(sim.actualLoanManwon)} (연 ${sim.appliedRatePct.toFixed(2)}%)</div>
-              <div><b>취득세·복비 포함 실필요현금:</b> <b>${formatManwon(sim.requiredOwnCashManwon)}</b></div>
-              <div><b>월 원리금(첫 달):</b> ${sim.firstMonthPaymentManwon.toFixed(1)}만 원 (이자 ${sim.firstMonthInterestManwon.toFixed(1)}만)</div>
             </div>
             <details class="basis-memo" style="margin-top:2px;">
               <summary>📖 이 매물 대출·취득세 판정 근거 펼치기</summary>
@@ -2553,7 +3079,7 @@
               </div>
             </details>
             <div class="card-actions">
-              <button type="button" class="btn btn-accent btn-sm" data-loadcalc="${esc(item.id)}">🧮 계산기에서 월비용까지 정밀계산</button>
+              <button type="button" class="btn btn-accent btn-sm" data-loadcalc="${esc(item.id)}">🧮 월지출 자동 계산기 팝업</button>
               <a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">실매물 원문 ↗</a>
             </div>
           </article>
@@ -2562,23 +3088,26 @@
       .join('');
 
     grid.querySelectorAll('button[data-loadcalc]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         const target = allListings.find((x) => x.id === btn.getAttribute('data-loadcalc'));
-        if (!target) return;
-        $('calcDealMode').value = 'SALE';
-        $('calcRegionKey').value = target.regionKey;
-        $('calcPriceManwon').value = target.priceManwon;
-        $('calcExclusiveM2').value = target.exclusiveM2 || 84;
-        $('calcCustomLoanOverride').value = 0;
-        switchTab('tab-calc');
-        renderCalculatorResults();
-        $('tab-calc').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (target) openFloatingCalcForSale(target);
+      });
+    });
+
+    grid.querySelectorAll('article[data-calckind="SALE"]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('a, button, details, summary, input, select')) return;
+        const target = allListings.find((x) => x.id === card.getAttribute('data-calcitem'));
+        if (target) openFloatingCalcForSale(target);
       });
     });
   }
 
-  function renderSubscriptionsTab() {
+  function renderSubscriptionsTab(calcInputs) {
     const p = STATE.unlockedProfile;
+    const inputs = calcInputs || readCurrentCalculatorInputs();
+    const livingMonthlySum = getEffectiveLivingMonthlySum();
     const subs = (p.dataset.subscriptions || []).slice();
 
     const evaluatedList = subs.map((s) => ({
@@ -2619,17 +3148,85 @@
             ? `<span class="rank-badge ${rank <= 3 ? 'top' + rank : ''}">내 ${rank}순위 (${esc(s.region)})</span>`
             : `<span class="rank-badge">기타 수도권 (${esc(s.region)})</span>`;
 
+        const isActiveCard = STATE.floatingCalc.activeCardId === s.id;
+        let previewHtml = '';
+
+        if (s.priceConfirmed && s.representativePriceManwon > 0) {
+          const regFlag = inferSubscriptionRegulated(s);
+          let sim = runFullZeroGuessCalculation(
+            Object.assign({}, inputs, {
+              dealMode: 'SUBSCRIPTION',
+              regionKey: s.regionKey,
+              regulatedOverride: regFlag,
+              priceManwon: s.representativePriceManwon,
+              exclusiveM2: s.representativeM2 || 84,
+              customLoanOverride: 0
+            })
+          );
+          let capFallbackLabel = '';
+          if (
+            (inputs.loanProduct === 'NEWBORN_DIDIMDOL' && (s.representativePriceManwon > 90000 || (s.representativeM2 || 84) > 85.0)) ||
+            (inputs.loanProduct === 'BOGEUMJARI' && s.representativePriceManwon > 60000)
+          ) {
+            sim = runFullZeroGuessCalculation(
+              Object.assign({}, inputs, {
+                dealMode: 'SUBSCRIPTION',
+                loanProduct: 'BANK_MORTGAGE',
+                regionKey: s.regionKey,
+                regulatedOverride: regFlag,
+                priceManwon: s.representativePriceManwon,
+                exclusiveM2: s.representativeM2 || 84,
+                customLoanOverride: 0
+              })
+            );
+            capFallbackLabel = '시중주담대 기준 · ';
+          }
+          const totalMonthly = Number((sim.firstMonthPaymentManwon + livingMonthlySum).toFixed(1));
+          const typeCnt = Array.isArray(s.priceTypes) ? s.priceTypes.length : 1;
+
+          previewHtml = `
+            <div class="card-monthly-preview">
+              <div class="card-mp-left">
+                <div class="card-mp-label">공식 분양가 (${typeCnt}개 주택형 · 클릭 시 평형선택)</div>
+                <div class="card-mp-price">${esc(s.priceRangeLabel)}</div>
+                <div class="card-mp-sub">대표 ${esc(s.representativeType || '기본')} (${formatManwon(s.representativePriceManwon)}) 기준</div>
+              </div>
+              <div class="card-mp-right">
+                <span class="card-mp-pill">월 ${totalMonthly.toFixed(1)}만 원</span>
+                <div class="card-mp-int">${esc(capFallbackLabel)}이자 ${sim.firstMonthInterestManwon.toFixed(1)}만 + 원금·관리비</div>
+              </div>
+            </div>
+          `;
+        } else {
+          previewHtml = `
+            <div class="card-monthly-preview">
+              <div class="card-mp-left">
+                <div class="card-mp-label">공식 분양가 (첨부 공고문 PDF 전용)</div>
+                <div class="card-mp-price">공고문 확인 후 즉시 계산</div>
+                <div class="card-mp-sub">카드를 누르면 플로팅 계산기 팝업이 열립니다</div>
+              </div>
+              <div class="card-mp-right">
+                <span class="card-mp-pill neutral">클릭 시 자동계산</span>
+              </div>
+            </div>
+          `;
+        }
+
+        const primaryDocUrl = s.noticePdfUrl || s.url;
+        const primaryDocLabel = s.noticePdfUrl ? '모집공고문 PDF ↗' : '청약홈/LH 공고문 ↗';
+
         return `
-          <article class="item-card">
+          <article class="item-card clickable-calc-card ${isActiveCard ? 'active-calc-card' : ''}" data-calcitem="${esc(s.id)}" data-calckind="SUB">
             <div class="item-card-top">
               ${rankTag}
               <span class="tag-pill info">${esc(s.supplyType)}</span>
             </div>
             <div class="item-title">${esc(s.title)}</div>
-            <div class="item-sub">${esc(s.org)} ${s.builder ? '· ' + esc(s.builder) : ''}</div>
+            <div class="item-sub">${esc(s.org)} ${s.builder ? '· ' + esc(s.builder) : ''}${s.supplyLocation ? ' · ' + esc(s.supplyLocation) : ''}</div>
             <div class="date-meta-line">
               공고일: <b>${esc(s.postedDate)}</b> · 청약접수: <b style="color:var(--accent);">${esc(s.applyPeriod)}</b>
             </div>
+            ${previewHtml}
             <div class="elig-box">
               <div class="elig-badge">${esc(ev.badge)}</div>
               <div class="elig-detail">${esc(ev.detail)}</div>
@@ -2639,12 +3236,29 @@
               <div class="basis-body" style="font-size:12px;">${esc(ev.basis)}</div>
             </details>
             <div class="card-actions">
-              <a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">청약홈/LH 공고문 확인 ↗</a>
+              <button type="button" class="btn btn-accent btn-sm" data-opensubcalc="${esc(s.id)}">🧮 월지출 자동 계산기 팝업</button>
+              <a href="${esc(primaryDocUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">${primaryDocLabel}</a>
             </div>
           </article>
         `;
       })
       .join('');
+
+    grid.querySelectorAll('button[data-opensubcalc]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const target = subs.find((x) => x.id === btn.getAttribute('data-opensubcalc'));
+        if (target) openFloatingCalcForSubscription(target);
+      });
+    });
+
+    grid.querySelectorAll('article[data-calckind="SUB"]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('a, button, details, summary, input, select')) return;
+        const target = subs.find((x) => x.id === card.getAttribute('data-calcitem'));
+        if (target) openFloatingCalcForSubscription(target);
+      });
+    });
   }
 
   function renderRentalsTab() {
@@ -2683,8 +3297,38 @@
             ? '⚠️ 공공임대(행복·매입·국민임대)는 세대원 전원 무주택 요건이 필수이므로 현재 지분·빌라 보유 시 대상 외입니다. (근거: 공공주택 특별법 시행규칙)'
             : r.fam1Note;
 
+        const isActiveCard = STATE.floatingCalc.activeCardId === r.id;
+        const rt0 = Array.isArray(r.rentalTypes) && r.rentalTypes[0] ? r.rentalTypes[0] : null;
+        const rentPreviewHtml =
+          r.rentalPriceConfirmed && rt0
+            ? `
+            <div class="card-monthly-preview">
+              <div class="card-mp-left">
+                <div class="card-mp-label">공식 임대료 기준 (관리비 약 22만 합산 시)</div>
+                <div class="card-mp-price">월 임대료 ${rt0.monthlyRentManwon.toFixed(1)}만 원${rt0.depositManwon > 0 ? ` · 보증금 ${formatManwon(rt0.depositManwon)}` : ''}</div>
+                <div class="card-mp-sub">클릭하면 보증금 대출이자+관리비 팝업 계산</div>
+              </div>
+              <div class="card-mp-right">
+                <span class="card-mp-pill">월 ${(rt0.monthlyRentManwon + 22).toFixed(1)}만 원~</span>
+                <div class="card-mp-int">임대료+기본관리비 기준</div>
+              </div>
+            </div>
+          `
+            : `
+            <div class="card-monthly-preview">
+              <div class="card-mp-left">
+                <div class="card-mp-label">임대보증금 · 월임대료 시뮬레이션</div>
+                <div class="card-mp-price">공고문 단지별 보증금·월세 계산</div>
+                <div class="card-mp-sub">클릭하면 임대 월지출 자동 계산기 팝업 실행</div>
+              </div>
+              <div class="card-mp-right">
+                <span class="card-mp-pill neutral">🧮 월지출 계산</span>
+              </div>
+            </div>
+          `;
+
         return `
-          <article class="item-card">
+          <article class="item-card clickable-calc-card ${isActiveCard ? 'active-calc-card' : ''}" data-calcitem="${esc(r.id)}" data-calckind="RENTAL">
             <div class="item-card-top">
               ${rankTag}
               <span class="tag-pill primary">${esc(r.category)}</span>
@@ -2694,16 +3338,34 @@
             <div class="date-meta-line">
               게시: ${esc(r.postedDate || '-')} · 마감/일정: <b style="color:var(--accent);">${esc(r.closeDate || '공고문 참조')}</b>
             </div>
+            ${rentPreviewHtml}
             <div class="elig-box">
               <div class="elig-detail" style="color:var(--text-sub);">${esc(noteText)}</div>
             </div>
             <div class="card-actions">
-              <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">공고 원문 바로가기 ↗</a>
+              <button type="button" class="btn btn-accent btn-sm" data-openrentcalc="${esc(r.id)}">🧮 임대 월지출 계산기 팝업</button>
+              <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">공고 원문 바로가기 ↗</a>
             </div>
           </article>
         `;
       })
       .join('');
+
+    grid.querySelectorAll('button[data-openrentcalc]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const target = rentals.find((x) => x.id === btn.getAttribute('data-openrentcalc'));
+        if (target) openFloatingCalcForRental(target);
+      });
+    });
+
+    grid.querySelectorAll('article[data-calckind="RENTAL"]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('a, button, details, summary, input, select')) return;
+        const target = rentals.find((x) => x.id === card.getAttribute('data-calcitem'));
+        if (target) openFloatingCalcForRental(target);
+      });
+    });
   }
 
   function switchTab(tabId) {
@@ -2746,6 +3408,16 @@
     $('gateScreen').classList.add('hidden');
     closePinModal();
     $('workspaceScreen').classList.remove('hidden');
+
+    STATE.floatingCalc.activeCardId = '';
+    STATE.floatingCalc.itemTitle = '';
+    STATE.floatingCalc.itemSub = '';
+    STATE.floatingCalc.priceTypes = [];
+    STATE.floatingCalc.rentalTypes = [];
+    STATE.floatingCalc.livingMonthlyOverride = null;
+    STATE.floatingCalc.mode = (profileData.calculatorDefaults && profileData.calculatorDefaults.dealMode) || 'SALE';
+    resetFloatingPositionToCorner();
+    setFloatingViewState('folded');
 
     renderNoticeBoard();
     populateCalculatorDefaults();
@@ -3157,6 +3829,146 @@
       a.download = `가족부동산포털_접속로그_${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
     });
+
+    // Floating Auto-Calculator Popup Event Wiring
+    $('fcFoldBtn').addEventListener('click', () => setFloatingViewState('folded'));
+    $('fcExpandBtn').addEventListener('click', () => setFloatingViewState('expanded'));
+    $('fcFoldedClickArea').addEventListener('click', () => setFloatingViewState('expanded'));
+    $('fcFoldedClickArea').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        setFloatingViewState('expanded');
+      }
+    });
+    $('fcCloseBtn').addEventListener('click', () => setFloatingViewState('closed'));
+    $('fcFoldedCloseBtn').addEventListener('click', () => setFloatingViewState('closed'));
+    $('fcLauncherBtn').addEventListener('click', () => setFloatingViewState('expanded'));
+    $('fcResetPosBtn').addEventListener('click', resetFloatingPositionToCorner);
+
+    $('fcOpenFullCalcBtn').addEventListener('click', () => {
+      setFloatingViewState('folded');
+      switchTab('tab-calc');
+      $('tab-calc').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    $('fcTypeSelect').addEventListener('change', () => {
+      const idx = Number($('fcTypeSelect').value) || 0;
+      const fc = STATE.floatingCalc;
+      fc.selectedTypeIdx = idx;
+      if (fc.mode === 'RENTAL') {
+        const rt = (fc.rentalTypes || [])[idx];
+        if (rt) {
+          $('fcRentDepositInput').value = rt.depositManwon || 0;
+          $('fcRentMonthlyInput').value = rt.monthlyRentManwon || 0;
+          refreshFloatingCalcDisplay();
+        }
+        return;
+      }
+      const pt = (fc.priceTypes || [])[idx];
+      if (pt) {
+        fc.exclusiveM2 = pt.exclusiveM2 || 84;
+        $('calcExclusiveM2').value = Number(fc.exclusiveM2.toFixed(2));
+        if (pt.priceManwon > 0) {
+          $('calcPriceManwon').value = pt.priceManwon;
+        }
+        renderCalculatorResults();
+      }
+    });
+
+    $('fcPriceInput').addEventListener('input', () => {
+      const v = Number($('fcPriceInput').value) || 0;
+      if (v > 0) {
+        $('calcPriceManwon').value = v;
+        renderCalculatorResults();
+      }
+    });
+    $('fcOwnCashInput').addEventListener('input', () => {
+      $('calcOwnCashManwon').value = Math.max(0, Number($('fcOwnCashInput').value) || 0);
+      renderCalculatorResults();
+    });
+    $('fcLoanProductSelect').addEventListener('change', () => {
+      $('calcLoanProduct').value = $('fcLoanProductSelect').value;
+      renderCalculatorResults();
+    });
+    $('fcRateInput').addEventListener('input', () => {
+      const r = Number($('fcRateInput').value);
+      if (r > 0) {
+        $('calcBankRatePct').value = r;
+        renderCalculatorResults();
+      }
+    });
+    $('fcTermSelect').addEventListener('change', () => {
+      $('calcLoanTermYears').value = $('fcTermSelect').value;
+      renderCalculatorResults();
+    });
+    $('fcLivingCostInput').addEventListener('input', () => {
+      STATE.floatingCalc.livingMonthlyOverride = Math.max(0, Number($('fcLivingCostInput').value) || 0);
+      renderSalesTab();
+      renderSubscriptionsTab();
+      refreshFloatingCalcDisplay();
+    });
+
+    ['fcRentDepositInput', 'fcRentOwnCashInput', 'fcRentMonthlyInput', 'fcRentRateInput', 'fcRentLivingInput'].forEach(
+      (rid) => {
+        const el = $(rid);
+        if (el) {
+          el.addEventListener('input', refreshFloatingCalcDisplay);
+          el.addEventListener('change', refreshFloatingCalcDisplay);
+        }
+      }
+    );
+
+    // Drag-to-move header for desktop screens (while remaining position:fixed to follow scroll)
+    (function setupFloatingDrag() {
+      const header = $('fcDragHeader');
+      const dock = $('floatingCalcDock');
+      if (!header || !dock) return;
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origLeft = 0;
+      let origTop = 0;
+
+      header.addEventListener('pointerdown', (e) => {
+        if (window.innerWidth <= 600) return;
+        if (e.button !== 0) return;
+        if (e.target.closest('button, a, input, select')) return;
+        const rect = dock.getBoundingClientRect();
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        try {
+          header.setPointerCapture(e.pointerId);
+        } catch (err) {}
+      });
+
+      header.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        applyFloatingCustomPosition(origLeft + dx, origTop + dy);
+      });
+
+      const stopDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        try {
+          header.releasePointerCapture(e.pointerId);
+        } catch (err) {}
+      };
+      header.addEventListener('pointerup', stopDrag);
+      header.addEventListener('pointercancel', stopDrag);
+
+      window.addEventListener('resize', () => {
+        if (window.innerWidth <= 600) {
+          resetFloatingPositionToCorner();
+        } else if (STATE.floatingCalc.customPos && STATE.floatingCalc.viewState === 'expanded') {
+          applyFloatingCustomPosition(STATE.floatingCalc.customPos.left, STATE.floatingCalc.customPos.top);
+        }
+      });
+    })();
   }
 
   document.addEventListener('DOMContentLoaded', initPortal);

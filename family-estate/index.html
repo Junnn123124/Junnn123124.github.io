@@ -266,7 +266,7 @@
           <div>
             <h2 class="section-title">🎯 내 입력 조건 기반 청약 추첨제 · 특별공급 · 무순위 줍줍 실시간 판독</h2>
             <p style="font-size:12.5px; color:var(--text-muted); margin-top:3px;">
-              입력하신 통장 상태·보유 주택·거주기간에 따라 각 공고의 적격 여부와 <b>[▼ 법령 근거 및 잔금대출 주의점]</b>을 개별 판독합니다.
+              공고 카드를 클릭하시면 화면을 따라다니는 <b>[🧮 월지출 자동 계산기 팝업]</b>이 즉시 열리며, 공식 모집공고 분양가·평형별 은행이자·관리비 합산 월 지출액을 바로 확인하고 접어둘 수 있습니다.
             </p>
           </div>
         </div>
@@ -572,6 +572,198 @@
         </div>
       </div>
     </section>
+
+    <!-- 4. SCROLL-FOLLOWING COLLAPSIBLE FLOATING AUTO-CALCULATOR POPUP -->
+    <aside id="floatingCalcDock" class="floating-calc-dock is-folded" aria-label="월지출 자동 계산기 팝업">
+      <!-- State A: Minimized Launcher Pill (when closed via ✕) -->
+      <button type="button" id="fcLauncherBtn" class="fc-launcher-pill hidden">
+        <span>🧮 월지출 자동 계산기</span>
+      </button>
+
+      <!-- State B: Folded Compact Bar ("접어두기" 상태 — 화면을 따라다니며 핵심 월지출만 한 줄 표시) -->
+      <div id="fcFoldedBar" class="fc-folded-bar">
+        <div class="fc-folded-info" id="fcFoldedClickArea" role="button" tabindex="0" title="클릭하여 계산기 펼치기">
+          <div class="fc-folded-name" id="fcFoldedTitle">🧮 월지출 자동 계산기 (카드를 누르면 자동 계산)</div>
+          <div class="fc-folded-amount" id="fcFoldedAmount">현재 기본 조건 기준 월 예상 지출 확인하기</div>
+        </div>
+        <div class="fc-folded-actions">
+          <button type="button" id="fcExpandBtn" class="fc-ctrl-btn primary">▲ 펼치기</button>
+          <button type="button" id="fcFoldedCloseBtn" class="fc-ctrl-btn icon-only" aria-label="계산기 숨기기" title="숨기기">✕</button>
+        </div>
+      </div>
+
+      <!-- State C: Expanded Floating Auto-Calculator Popup -->
+      <div id="fcExpandedPanel" class="fc-panel hidden">
+        <div id="fcDragHeader" class="fc-header" title="상단 바를 드래그하면 원하는 위치로 옮길 수 있습니다">
+          <div class="fc-header-top">
+            <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+              <span id="fcModeBadge" class="tag-pill primary">청약·분양</span>
+              <span class="fc-follow-tag">화면 고정 · 드래그 이동</span>
+            </div>
+            <div class="fc-header-btns">
+              <button type="button" id="fcResetPosBtn" class="fc-ctrl-btn hidden" title="우측 하단 기본 위치로 복귀">우측하단</button>
+              <button type="button" id="fcFoldBtn" class="fc-ctrl-btn">— 접어두기</button>
+              <button type="button" id="fcCloseBtn" class="fc-ctrl-btn icon-only" aria-label="닫기" title="닫기">✕</button>
+            </div>
+          </div>
+          <div id="fcTargetTitle" class="fc-target-title">청약·매물 카드를 클릭하면 자동 입력됩니다</div>
+          <div id="fcTargetSub" class="fc-target-sub">현재 프로필 기본 조건이 반영되어 있습니다</div>
+        </div>
+
+        <div id="fcScrollBody" class="fc-body">
+          <!-- Housing Type Selector (for multi-type Subscription / Rental notices) -->
+          <div id="fcTypeWrap" class="fc-type-wrap hidden">
+            <label for="fcTypeSelect">공식 모집공고 주택형 · 전용면적 선택</label>
+            <select id="fcTypeSelect" class="input-control fc-input-sm"></select>
+          </div>
+
+          <!-- Honest Zero-Guess Unconfirmed Price Notice (only when upstream notice is PDF-only) -->
+          <div id="fcUnconfirmedBanner" class="alert-banner warn hidden" style="margin-bottom:10px; font-size:12px;"></div>
+
+          <!-- Hero Monthly Outflow Summary -->
+          <div class="fc-hero-card">
+            <div class="fc-hero-head">
+              <span id="fcHeroLabel" class="fc-hero-label">매달 예상 총 지출액 (원리금 + 관리·공과·세금)</span>
+            </div>
+            <div id="fcHeroMonthlyTotal" class="fc-hero-amount">월 0.0만 원</div>
+            <div id="fcHeroWonSub" class="fc-hero-wonsub">약 0원 / 월</div>
+
+            <div class="fc-break-grid">
+              <div class="fc-break-item">
+                <span class="fc-break-k" id="fcBreakK1">① 월 은행이자</span>
+                <strong class="fc-break-v accent" id="fcBreakInterest">0.0만</strong>
+                <span class="fc-break-s" id="fcBreakRateSub">연 0.00%</span>
+              </div>
+              <div class="fc-break-item">
+                <span class="fc-break-k" id="fcBreakK2">② 월 원금상환</span>
+                <strong class="fc-break-v" id="fcBreakPrincipal">0.0만</strong>
+                <span class="fc-break-s" id="fcBreakPrinSub">30년 원리금균등</span>
+              </div>
+              <div class="fc-break-item">
+                <span class="fc-break-k" id="fcBreakK3">③ 관리·공과·세금</span>
+                <strong class="fc-break-v" id="fcBreakLiving">0.0만</strong>
+                <span class="fc-break-s">아래 직접 수정</span>
+              </div>
+            </div>
+
+            <div id="fcCapSwitchPrompt" class="fc-cap-prompt hidden"></div>
+
+            <div class="fc-equity-box" id="fcEquityBox">
+              <div class="ratio-bar-outer" id="fcMiniRatioBar" style="height:9px; margin:0 0 7px;"></div>
+              <div id="fcEquityLine1" class="fc-equity-line"></div>
+              <div id="fcEquityLine2" class="fc-equity-sub"></div>
+            </div>
+          </div>
+
+          <!-- Subscription 3-Stage Payment Strip (10% / 60% / 30%) -->
+          <div id="fcSubScheduleWrap" class="fc-sub-schedule hidden">
+            <div class="fc-sub-stage">
+              <span>계약금 (10%)</span>
+              <strong id="fcSubDown10">-</strong>
+            </div>
+            <div class="fc-sub-stage">
+              <span>중도금 (60%)</span>
+              <strong id="fcSubMid60">-</strong>
+            </div>
+            <div class="fc-sub-stage">
+              <span>잔금(30%)+세금</span>
+              <strong id="fcSubBal30">-</strong>
+            </div>
+          </div>
+
+          <!-- Live Quick Adjustment Controls (Sale & Subscription) -->
+          <div id="fcPurchaseFields" class="fc-quick-form">
+            <div class="fc-form-row">
+              <div>
+                <label for="fcPriceInput" id="fcPriceLabel">분양가 / 매매가 (만원)</label>
+                <input type="number" id="fcPriceInput" class="input-control fc-input-sm" min="1000" max="1000000" step="100" />
+              </div>
+              <div>
+                <label for="fcOwnCashInput">내 가용 자기자본 (만원)</label>
+                <input type="number" id="fcOwnCashInput" class="input-control fc-input-sm" min="0" max="1000000" step="100" />
+              </div>
+            </div>
+            <div class="fc-form-row">
+              <div>
+                <label for="fcLoanProductSelect">적용 대출 시나리오</label>
+                <select id="fcLoanProductSelect" class="input-control fc-input-sm">
+                  <option value="NEWBORN_DIDIMDOL">신생아 특례 디딤돌 (최대4억)</option>
+                  <option value="BANK_MORTGAGE">시중은행 주담대 (무주택)</option>
+                  <option value="BANK_FIRST_TIME">시중은행 주담대 (생애최초)</option>
+                  <option value="FAM2_DISPOSAL_BANK">[가족2] 처분조건 주담대</option>
+                  <option value="FAM2_KEEP_NO_LOAN">[가족2] 2주택유지(무대출)</option>
+                  <option value="BOGEUMJARI">HF 보금자리론 (6억이하)</option>
+                  <option value="NO_LOAN">무대출 순수현금</option>
+                </select>
+              </div>
+              <div>
+                <label for="fcLivingCostInput">관리·공과·보유세 (월 만원)</label>
+                <input type="number" id="fcLivingCostInput" class="input-control fc-input-sm" min="0" max="500" step="0.5" />
+              </div>
+            </div>
+            <div class="fc-form-row" id="fcRateTermRow">
+              <div id="fcManualRateWrap">
+                <label for="fcRateInput">적용 대출금리 (연 %)</label>
+                <input type="number" id="fcRateInput" class="input-control fc-input-sm" min="1.0" max="12.0" step="0.05" />
+              </div>
+              <div>
+                <label for="fcTermSelect">대출 만기</label>
+                <select id="fcTermSelect" class="input-control fc-input-sm">
+                  <option value="30">30년 만기</option>
+                  <option value="20">20년 만기</option>
+                  <option value="15">15년 만기</option>
+                  <option value="10">10년 만기</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Quick Adjustment Controls (Public Rental Mode) -->
+          <div id="fcRentalFields" class="fc-quick-form hidden">
+            <div class="fc-form-row">
+              <div>
+                <label for="fcRentDepositInput">임대보증금 (만원)</label>
+                <input type="number" id="fcRentDepositInput" class="input-control fc-input-sm" min="0" max="200000" step="100" value="5000" />
+              </div>
+              <div>
+                <label for="fcRentOwnCashInput">보유 보증금현금 (만원)</label>
+                <input type="number" id="fcRentOwnCashInput" class="input-control fc-input-sm" min="0" max="200000" step="100" value="5000" />
+              </div>
+            </div>
+            <div class="fc-form-row">
+              <div>
+                <label for="fcRentMonthlyInput">월 임대료 (만원)</label>
+                <input type="number" id="fcRentMonthlyInput" class="input-control fc-input-sm" min="0" max="500" step="0.5" value="15" />
+              </div>
+              <div>
+                <label for="fcRentRateInput">보증금 대출금리 (연 %)</label>
+                <input type="number" id="fcRentRateInput" class="input-control fc-input-sm" min="1.0" max="10.0" step="0.1" value="2.5" />
+              </div>
+            </div>
+            <div class="fc-form-row">
+              <div>
+                <label for="fcRentLivingInput">관리비·공과금 합계 (월 만원)</label>
+                <input type="number" id="fcRentLivingInput" class="input-control fc-input-sm" min="0" max="300" step="0.5" value="22" />
+              </div>
+              <div style="display:flex; align-items:flex-end;">
+                <span style="font-size:11.5px; color:var(--text-muted); padding-bottom:6px;">보증금 부족분만 전세대출 이자 계산</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Expandable Zero-Guess Source & Formula Basis Memo -->
+          <details class="basis-memo" id="fcBasisDetails" style="margin-top:10px;">
+            <summary>📖 분양가 출처 · 적용 금리 · 월지출 산식 근거 보기</summary>
+            <div id="fcBasisBody" class="basis-body" style="font-size:12px;"></div>
+          </details>
+        </div>
+
+        <div class="fc-footer">
+          <button type="button" id="fcOpenFullCalcBtn" class="btn btn-ghost btn-sm" style="flex:1;">⤢ 전체 정밀 계산기 탭으로 이동</button>
+          <a id="fcOfficialLinkBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm hidden">공고문 확인 ↗</a>
+        </div>
+      </div>
+    </aside>
   </div>
 
   <script src="./app.js" defer></script>
