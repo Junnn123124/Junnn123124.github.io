@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>가족 부동산 포털 — 라이트(무AI풍) 디자인 10선 비교 예시</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+      background: var(--d-bg, #f4f6f8);
+      color: var(--d-ink, #191f28);
+      line-height: 1.55;
+      transition: background 0.18s ease, color 0.18s ease;
+      padding-bottom: 64px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .selector-strip {
+      position: sticky;
+      top: 0;
+      z-index: 200;
+      background: #ffffff;
+      border-bottom: 1px solid #d1d5db;
+      padding: 12px 18px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.04);
+    }
+    .selector-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+    }
+    .selector-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .selector-head h1 {
+      font-size: 16px;
+      font-weight: 800;
+      color: #111827;
+    }
+    .theme-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .t-pill {
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid #d1d5db;
+      background: #f9fafb;
+      color: #374151;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .t-pill:hover { background: #f3f4f6; }
+    .t-pill.active {
+      background: #111827;
+      color: #ffffff;
+      border-color: #111827;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      display: inline-block;
+      border: 1px solid rgba(0,0,0,0.15);
+    }
+
+    /* 3847 / 3848 Structural Mockup Frame */
+    .preview-shell {
+      max-width: 1320px;
+      margin: 20px auto 0;
+      padding: 0 18px;
+    }
+    .palette-spec-card {
+      background: var(--d-surface, #fff);
+      border: 1px solid var(--d-border, #e2e8f0);
+      border-radius: var(--d-radius, 8px);
+      padding: 16px 20px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .swatch-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 11px;
+      border: 1px solid var(--d-border, #e2e8f0);
+      border-radius: 6px;
+      background: var(--d-surface-2, #f8fafc);
+      font-size: 12px;
+    }
+    .swatch-box {
+      width: 20px;
+      height: 20px;
+      border-radius: 4px;
+      border: 1px solid rgba(0,0,0,0.14);
+    }
+
+    /* Mockup Top Bar (3847/3848 style) */
+    .mock-topbar {
+      background: var(--d-surface, #fff);
+      border: 1px solid var(--d-border, #e2e8f0);
+      border-top: 3px solid var(--d-accent, #1b64da);
+      border-radius: var(--d-radius, 8px);
+      padding: 15px 20px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .mock-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .mock-mark {
+      width: 36px;
+      height: 36px;
+      border-radius: 6px;
+      background: var(--d-accent, #1b64da);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mock-title { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
+    .mock-sub { font-size: 12.5px; color: var(--d-muted, #64748b); }
+
+    /* 3848 Two-Column Main + Sticky Right Calculator Frame */
+    .mock-grid-3848 {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 370px;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1020px) {
+      .mock-grid-3848 { grid-template-columns: 1fr; }
+    }
+    .mock-card {
+      background: var(--d-surface, #fff);
+      border: 1px solid var(--d-border, #e2e8f0);
+      border-radius: var(--d-radius, 8px);
+      padding: 18px 20px;
+      margin-bottom: 14px;
+    }
+    .mock-section-title {
+      font-size: 15px;
+      font-weight: 800;
+      margin-bottom: 12px;
+      padding-bottom: 9px;
+      border-bottom: 1px solid var(--d-border, #e2e8f0);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .mock-btn-primary {
+      background: var(--d-accent, #1b64da);
+      color: #ffffff;
+      border: 1px solid var(--d-accent, #1b64da);
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mock-btn-sub {
+      background: var(--d-surface-2, #f1f5f9);
+      color: var(--d-ink, #191f28);
+      border: 1px solid var(--d-border, #cbd5e1);
+      padding: 8px 13px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mock-badge-point {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: var(--d-accent-soft, rgba(27,100,218,0.1));
+      color: var(--d-accent, #1b64da);
+    }
+    .mock-badge-neutral {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--d-surface-2, #f1f5f9);
+      color: var(--d-muted, #64748b);
+      border: 1px solid var(--d-border, #e2e8f0);
+    }
+    .mock-3way {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 720px) {
+      .mock-3way { grid-template-columns: 1fr; }
+    }
+    .mock-subbox {
+      background: var(--d-surface-2, #f8fafc);
+      border: 1px solid var(--d-border, #e2e8f0);
+      border-radius: 6px;
+      padding: 12px;
+      font-size: 12.5px;
+    }
+    .mock-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .mock-table th, .mock-table td {
+      padding: 10px 11px;
+      border-bottom: 1px solid var(--d-border, #e2e8f0);
+      text-align: left;
+    }
+    .mock-table th {
+      background: var(--d-surface-2, #f8fafc);
+      color: var(--d-muted, #64748b);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .mock-details {
+      margin-top: 10px;
+      border: 1px solid var(--d-border, #e2e8f0);
+      border-radius: 6px;
+      background: var(--d-surface-2, #f8fafc);
+      padding: 10px 13px;
+      font-size: 12.5px;
+    }
+    .mock-details summary {
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--d-accent, #1b64da);
+    }
+    .all-ten-overview {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+    .mini-theme-card {
+      background: #ffffff;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      padding: 13px;
+      cursor: pointer;
+      color: #111827;
+    }
+    .mini-theme-card:hover {
+      border-color: #111827;
+    }
+  </style>
+</head>
+<body>
+  <div class="selector-strip">
+    <div class="selector-inner">
+      <div class="selector-head">
+        <h1>🎨 라이트 · 무AI풍 추천 디자인 10선 (베이스 2~3색 + 포인트 단 1색 · 3847/3848 틀 기반)</h1>
+        <a href="./index.html" style="font-size:13px; font-weight:700; color:#111827; text-decoration:none; border:1px solid #d1d5db; padding:6px 12px; border-radius:6px;">← 가족 포털 본 화면으로 돌아가기</a>
+      </div>
+      <div id="themePillsBar" class="theme-pills"></div>
+    </div>
+  </div>
+
+  <main class="preview-shell">
+    <!-- Active Design Palette Summary -->
+    <section class="palette-spec-card">
+      <div>
+        <div id="activeDesignTitle" style="font-size:18px; font-weight:800; margin-bottom:4px;"></div>
+        <div id="activeDesignDesc" style="font-size:13px; color:var(--d-muted);"></div>
+      </div>
+      <div id="activeSwatches" class="swatches"></div>
+    </section>
+
+    <!-- Realistic 3847/3848 Frame Mockup in Selected Theme -->
+    <header class="mock-topbar">
+      <div class="mock-brand">
+        <div class="mock-mark">F2</div>
+        <div>
+          <div class="mock-title">가족 2 — 경기 중년부부 실거주 매매 · 청약 추첨 센터</div>
+          <div class="mock-sub">1순위 하남 · 2순위 화성 동탄 · 3순위 성남 · 4순위 서울 | 대출·청약·세법 3원 분리 판독</div>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="mock-btn-sub">🔑 비밀번호 변경</button>
+        <button type="button" class="mock-btn-primary">🔍 조건맞춤 매물 검색</button>
+      </div>
+    </header>
+
+    <div class="mock-grid-3848">
+      <!-- Left Main Data Column (like 3848 main-col) -->
+      <div>
+        <section class="mock-card">
+          <div class="mock-section-title">
+            <span>⚖️ 입력 조건 기반 대출 · 청약 · 세법(취득세) 개별 법적 판정</span>
+            <span class="mock-badge-point">실시간 반영됨</span>
+          </div>
+          <div class="mock-3way">
+            <div class="mock-subbox">
+              <div style="font-size:11.5px; color:var(--d-muted); font-weight:700; margin-bottom:4px;">① 은행 주택담보대출</div>
+              <div style="font-weight:800; margin-bottom:4px; color:var(--d-accent);">처분조건 1주택 LTV 40%/70%</div>
+              <div style="color:var(--d-muted);">경기 빌라 선매각 + 서울 지분 6개월 내 처분 약정 시 주담대 정상 승인</div>
+            </div>
+            <div class="mock-subbox">
+              <div style="font-size:11.5px; color:var(--d-muted); font-weight:700; margin-bottom:4px;">② 아파트 청약 추첨제</div>
+              <div style="font-weight:800; margin-bottom:4px;">민영 일반공급 무주택 간주</div>
+              <div style="color:var(--d-muted);">남은 1건이 60㎡↓·공시가 1.6억↓ 시 제53조제9호 무주택 추첨 가능</div>
+            </div>
+            <div class="mock-subbox">
+              <div style="font-size:11.5px; color:var(--d-muted); font-weight:700; margin-bottom:4px;">③ 취득세 과세 판정</div>
+              <div style="font-weight:800; margin-bottom:4px;">기본세율 1.1% (6억 이하)</div>
+              <div style="color:var(--d-muted);">비정비구역·전체 공시가 1억 이하 제외 및 일시적 2주택 특례 적용</div>
+            </div>
+          </div>
+          <details class="mock-details" open>
+            <summary>▼ [법적 근거 참조] 왜 은행 대출과 아파트 청약의 주택수 판정이 서로 다른가요?</summary>
+            <div style="margin-top:7px; color:var(--d-ink); line-height:1.6;">
+              • <b>은행 대출(2025.6.27 가계부채 대책):</b> 소형·저가주택 예외 없이 등기상 공유지분도 1주택으로 합산하므로 1건 선처분이 필수입니다.<br/>
+              • <b>민영 청약(주택공급에 관한 규칙 제53조제9호):</b> 세대원 통틀어 전용 60㎡ 이하 &amp; 공시가 1.6억 이하 1호만 보유 시 무주택자로 인정합니다.
+            </div>
+          </details>
+        </section>
+
+        <section class="mock-card">
+          <div class="mock-section-title">
+            <span>🏡 희망지역 순위별 매수 가능 실매물 예시 (어둡지 않은 고가독성 표)</span>
+            <span class="mock-badge-neutral">총 431건 실매물 연동</span>
+          </div>
+          <table class="mock-table">
+            <thead>
+              <tr>
+                <th>희망순위</th>
+                <th>단지명 · 전용면적</th>
+                <th>매매 호가</th>
+                <th>최대 대출 / 필요 자기자본</th>
+                <th>판정</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="mock-badge-point">1순위 하남</span></td>
+                <td><b>미사강변센트럴풍경채</b> · 59.9㎡</td>
+                <td><b>5억 8,000만</b></td>
+                <td>대출 2억 3,200만 / 현금 3억 5,840만</td>
+                <td><b>매수 가능</b></td>
+              </tr>
+              <tr>
+                <td><span class="mock-badge-point">2순위 동탄</span></td>
+                <td><b>동탄시범다은마을월드메르디앙</b> · 84.8㎡</td>
+                <td><b>5억 5,000만</b></td>
+                <td>대출 2억 2,000만 / 현금 3억 3,980만</td>
+                <td><b>여유 +1,020만</b></td>
+              </tr>
+              <tr>
+                <td><span class="mock-badge-neutral">5순위 용인</span></td>
+                <td><b>역북명지대역동원로얄듀크</b> · 59.9㎡ (비규제)</td>
+                <td><b>4억 7,500만</b></td>
+                <td>대출 3억 1,500만 / 현금 1억 6,860만</td>
+                <td><b>여유 +1.81억</b></td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </div>
+
+      <!-- Right Sticky Calculator Column (like 3848 calc-sticky-wrap) -->
+      <aside class="mock-card">
+        <div class="mock-section-title">
+          <span>🧮 우측 고정 정밀 계산기 (3848 틀)</span>
+          <span class="mock-badge-point">추측 제로</span>
+        </div>
+        <div style="font-size:12.5px; color:var(--d-muted); margin-bottom:10px;">
+          매매가 <b>5억 5,000만 원</b> · 자기자본 <b>3억 5,000만 원</b>
+        </div>
+        <div style="height:12px; border-radius:999px; background:var(--d-surface-2); border:1px solid var(--d-border); overflow:hidden; display:flex; margin-bottom:8px;">
+          <div style="width:60%; background:var(--d-ink);"></div>
+          <div style="width:40%; background:var(--d-accent);"></div>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:14px;">
+          <span>■ 자기자본 투입 <b>60.6%</b></span>
+          <span style="color:var(--d-accent);">■ 은행 대출 <b>39.4% (2.2억)</b></span>
+        </div>
+
+        <div class="mock-subbox" style="margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+            <span>① 첫 달 은행 이자 (연 4.25%)</span>
+            <b>77.9만 원</b>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+            <span>② 첫 달 원금 상환 (30년)</span>
+            <b>30.3만 원</b>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+            <span>③ 관리비·공과금·수선충당금</span>
+            <b>39.5만 원</b>
+          </div>
+          <div style="display:flex; justify-content:space-between; padding-top:7px; border-top:1px solid var(--d-border); font-size:14px;">
+            <b>매달 예상 총 지출</b>
+            <b style="color:var(--d-accent);">월 152.7만 원</b>
+          </div>
+        </div>
+
+        <details class="mock-details">
+          <summary>▼ 왜 금리 4.25% · 취득세 605만 원인가요?</summary>
+          <div style="margin-top:6px; color:var(--d-muted);">
+            • 대출원금 22,000만 × (4.25% ÷ 12) = 첫 달 이자 77.92만 원<br/>
+            • 지방세법 제11조(6억 이하 1.1%) = 취득세+교육세 605만 원
+          </div>
+        </details>
+      </aside>
+    </div>
+
+    <!-- All 10 Designs Quick Overview Cards -->
+    <section style="margin-top:28px;">
+      <h2 style="font-size:16px; font-weight:800; margin-bottom:6px;">📋 10가지 추천 디자인 한눈에 비교 (클릭하면 위 예시 화면에 즉시 적용됩니다)</h2>
+      <div id="allTenGrid" class="all-ten-overview"></div>
+    </section>
+  </main>
+
+  <script src="./design-preview.js" defer></script>
+</body>
+</html>

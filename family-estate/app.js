@@ -6,10 +6,12 @@
     selectedProfileMeta: null,
     unlockedProfile: null,
     unlockedRole: null,
+    lastEnteredPin: '',
     visitorLabel: '',
     regionOrder: [],
     disabledRegions: new Set(),
-    checklistDone: {},
+    condState: null,
+    activeScenarioId: '',
     customExpenses: [],
     activeTab: 'tab-sales',
     saleRegFilter: 'ALL',
@@ -17,7 +19,6 @@
     rentFilter: 'ALL',
     failedPinCount: 0,
     lockedUntilMs: 0,
-    liveServerBase: null,
     decryptedAuditLogs: []
   };
 
@@ -72,7 +73,52 @@
 
   function storageKey(suffix) {
     const pid = (STATE.unlockedProfile && STATE.unlockedProfile.profileId) || 'guest';
-    return `re_family_v1_${pid}_${suffix}`;
+    return `re_family_v2_${pid}_${suffix}`;
+  }
+
+  function getDefaultConditionsForProfile(pid) {
+    if (pid === 'family1') {
+      return {
+        annualIncomeManwon: 7800,
+        earnerType: 'UNKNOWN', // DUAL_UNDER_130M | SINGLE | UNKNOWN
+        leaseDepositReturnManwon: 7000,
+        savingsCashManwon: 10000,
+        leaseLoanPayoffManwon: 0,
+        otherAnnualDebtManwon: 0,
+        netAssetStatus: 'UNKNOWN', // UNDER_511M | OVER_511M | UNKNOWN
+        subAccountSpec: 'UNKNOWN', // Y2_DEP250 | Y2_DEP1000 | Y1_DEP250 | UNDER_DEP250 | UNKNOWN
+        firstTimeStatus: 'UNKNOWN', // FIRST_TIME | PRIOR_HISTORY | UNKNOWN
+        babyBirthYm: '2026-04',
+        incheonResidency: 'OVER_2Y' // OVER_2Y | UNDER_2Y
+      };
+    }
+    if (pid === 'family2') {
+      return {
+        seoulSharePubPrice: 'UNKNOWN', // UNKNOWN | UNDER_100M | 100M_TO_160M | OVER_160M
+        seoulShareArea: 'UNKNOWN', // UNKNOWN | UNDER_60 | OVER_60
+        seoulShareZone: 'UNKNOWN', // UNKNOWN | NON_REDEV | REDEV_ZONE
+        seoulShareOrigin: 'UNKNOWN', // UNKNOWN | PURCHASE_GIFT | INHERITANCE
+        seoulSharePlan: 'DISPOSE_6M', // DISPOSE_6M | SELL_FIRST | KEEP
+        seoulShareNetCashManwon: 5000,
+        ggVillaPubPrice: 'UNDER_100M', // UNDER_100M | 100M_TO_160M | UNKNOWN
+        ggVillaArea: 'UNDER_60', // UNDER_60 | OVER_60 | UNKNOWN
+        ggVillaZone: 'UNKNOWN', // UNKNOWN | NON_REDEV | REDEV_ZONE
+        ggVillaPlan: 'SELL_FIRST', // SELL_FIRST | DISPOSE_6M | KEEP
+        ggVillaNetCashManwon: 7000,
+        smallLandType: 'UNKNOWN', // UNKNOWN | ATTACHED_TO_VILLA | SEPARATE_NON_HOUSE
+        baseAvailCashManwon: 20000,
+        cashSourceType: 'UNKNOWN', // UNKNOWN | PERSONAL | CORP_MIXED
+        subBankbookStatus: 'UNKNOWN', // UNKNOWN | NONE | RANK1_READY | NEW_OPEN_RANK2
+        annualIncomeManwon: 7500,
+        existingAnnualDebtManwon: 0
+      };
+    }
+    return {
+      moveInStatus: 'SCHEDULED_2027_01_15',
+      ownCashManwon: 15000,
+      annualIncomeManwon: 4800,
+      subAccountReady: 'READY_1ST'
+    };
   }
 
   function saveProfilePrefs() {
@@ -83,7 +129,7 @@
         JSON.stringify({
           regionOrder: STATE.regionOrder,
           disabledRegions: Array.from(STATE.disabledRegions),
-          checklistDone: STATE.checklistDone,
+          condState: STATE.condState,
           customExpenses: STATE.customExpenses
         })
       );
@@ -100,11 +146,11 @@
     if (typeof profile.enabledRegionCountDefault === 'number') {
       order.slice(profile.enabledRegionCountDefault).forEach((k) => disabled.add(k));
     }
-    let checklistDone = {};
+    let condState = getDefaultConditionsForProfile(profile.profileId);
     let customExpenses = [];
 
     try {
-      const raw = localStorage.getItem(`re_family_v1_${profile.profileId}_prefs`);
+      const raw = localStorage.getItem(`re_family_v2_${profile.profileId}_prefs`);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.regionOrder) && parsed.regionOrder.length > 0) {
@@ -117,8 +163,8 @@
         if (Array.isArray(parsed.disabledRegions)) {
           disabled = new Set(parsed.disabledRegions.filter((k) => allRegKeys.includes(k)));
         }
-        if (parsed.checklistDone && typeof parsed.checklistDone === 'object') {
-          checklistDone = parsed.checklistDone;
+        if (parsed.condState && typeof parsed.condState === 'object') {
+          condState = Object.assign({}, condState, parsed.condState);
         }
         if (Array.isArray(parsed.customExpenses)) {
           customExpenses = parsed.customExpenses.slice(0, 12);
@@ -128,13 +174,28 @@
 
     STATE.regionOrder = order;
     STATE.disabledRegions = disabled;
-    STATE.checklistDone = checklistDone;
+    STATE.condState = condState;
     STATE.customExpenses = customExpenses;
   }
 
   /* ========================================================================
-     1. WEBCRYPTO PBKDF2-SHA256 (210,000) + AES-256-GCM VAULT UNLOCK
+     1. WEBCRYPTO PBKDF2-SHA256 (210,000) + AES-256-GCM VAULT UNLOCK & REWRAP
      ======================================================================== */
+  function getEffectiveVaultObject(profileId) {
+    try {
+      const localOverride = localStorage.getItem(`re_family_vault_override_v1_${profileId}`);
+      if (localOverride) {
+        const parsed = JSON.parse(localOverride);
+        const serverBuiltMs = Date.parse((STATE.vaultsDoc && STATE.vaultsDoc.builtAt) || '') || 0;
+        const localBuiltMs = Date.parse(parsed.overriddenAt || '') || 0;
+        if (parsed.vault && localBuiltMs > serverBuiltMs) {
+          return parsed.vault;
+        }
+      }
+    } catch (e) {}
+    return STATE.vaultsDoc && STATE.vaultsDoc.vaults ? STATE.vaultsDoc.vaults[profileId] : null;
+  }
+
   async function tryUnlockVaultWithPin(vaultObj, pinText) {
     if (!window.crypto || !window.crypto.subtle) {
       throw new Error('이 브라우저는 WebCrypto 보안 암호화를 지원하지 않습니다. HTTPS 보안 주소로 접속해 주세요.');
@@ -164,7 +225,7 @@
         const unwrappedBytes = new Uint8Array(unwrappedBuf);
         if (unwrappedBytes.length < 34) continue;
         const contentKeyRaw = unwrappedBytes.slice(0, 32);
-        const rolePart = dec.decode(unwrappedBytes.slice(33)); // skip '|'
+        const rolePart = dec.decode(unwrappedBytes.slice(33));
 
         const contentKey = await window.crypto.subtle.importKey(
           'raw',
@@ -178,15 +239,57 @@
         const plainBuf = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv: payloadIv }, contentKey, payloadCt);
         const profileData = JSON.parse(dec.decode(plainBuf));
         return { ok: true, profileData, role: rolePart };
-      } catch (e) {
-        // Slot did not match this PIN; continue
-      }
+      } catch (e) {}
     }
     return { ok: false };
   }
 
+  async function browserReencryptVaultWithNewPin(profileDataObj, newPin, roleTag) {
+    const enc = new TextEncoder();
+    const contentKeyRaw = window.crypto.getRandomValues(new Uint8Array(32));
+    const payloadIv = window.crypto.getRandomValues(new Uint8Array(12));
+    const contentKey = await window.crypto.subtle.importKey('raw', contentKeyRaw, { name: 'AES-GCM', length: 256 }, false, [
+      'encrypt'
+    ]);
+    const payloadCt = await window.crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: payloadIv },
+      contentKey,
+      enc.encode(JSON.stringify(profileDataObj))
+    );
+
+    const salt = window.crypto.getRandomValues(new Uint8Array(16));
+    const wrapIv = window.crypto.getRandomValues(new Uint8Array(12));
+    const baseKey = await window.crypto.subtle.importKey('raw', enc.encode(newPin), 'PBKDF2', false, ['deriveKey']);
+    const kek = await window.crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations: 210000, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt']
+    );
+    const roleBytes = enc.encode('|' + roleTag);
+    const slotPlain = new Uint8Array(32 + roleBytes.length);
+    slotPlain.set(contentKeyRaw, 0);
+    slotPlain.set(roleBytes, 32);
+    const wrapped = await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv: wrapIv }, kek, slotPlain);
+
+    return {
+      alg: 'PBKDF2-SHA256-210000+AES-256-GCM',
+      keySlots: [
+        {
+          saltB64: bytesToB64(salt),
+          ivB64: bytesToB64(wrapIv),
+          wrappedB64: bytesToB64(new Uint8Array(wrapped)),
+          iterations: 210000
+        }
+      ],
+      payloadIvB64: bytesToB64(payloadIv),
+      payloadCtB64: bytesToB64(new Uint8Array(payloadCt))
+    };
+  }
+
   /* ========================================================================
-     2. 24/7 HYBRID RSA-OAEP-2048 + AES-256-GCM LOGIN AUDIT LOGGER
+     2. 24/7 HYBRID RSA-2048 AUDIT LOGGER + OWNER-ONLY PRIVATE NTFY PUSH
      ======================================================================== */
   function detectDeviceSummary() {
     const ua = navigator.userAgent || '';
@@ -208,10 +311,9 @@
   }
 
   async function probeClientNetworkInfo() {
-    // 1. Fast Cloudflare trace (works 24/7 globally over HTTPS without API key)
     try {
       const ctrl = new AbortController();
-      const tid = setTimeout(() => ctrl.abort(), 2500);
+      const tid = setTimeout(() => ctrl.abort(), 2400);
       const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
         signal: ctrl.signal,
         cache: 'no-store'
@@ -229,7 +331,6 @@
         }
       }
     } catch (e) {}
-
     return { ip: '클라이언트 보호IP', loc: 'HTTPS 고정링크 접속' };
   }
 
@@ -280,13 +381,21 @@
     return JSON.parse(new TextDecoder().decode(plainBuf));
   }
 
+  function resolveServerApiUrl(pathSuffix) {
+    const isSameOriginServer = !/github\.io$/i.test(window.location.hostname);
+    if (isSameOriginServer) return pathSuffix;
+    const ac = STATE.unlockedProfile && STATE.unlockedProfile.auditConfig;
+    if (ac && ac.liveTunnelHint) return `${ac.liveTunnelHint}${pathSuffix}`;
+    return null;
+  }
+
   async function dispatchLoginAuditBeacon(profile, roleTag, visitorName) {
     if (!profile || !profile.auditConfig) return;
     const ac = profile.auditConfig;
     const net = await probeClientNetworkInfo();
-    const isSameOriginServer = window.location.pathname.startsWith('/family-estate') && !/github\.io$/i.test(window.location.hostname);
+    const isSameOriginServer = !/github\.io$/i.test(window.location.hostname);
 
-    const eventObj = {
+    const baseEvent = {
       eventId: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       loginAt: new Date().toISOString(),
       profileId: profile.profileId,
@@ -309,11 +418,63 @@
       hostMode: isSameOriginServer ? '⚡ 로컬/터널 실시간 서버' : '☁️ 고정링크 클라우드(PC OFF 대응)'
     };
 
-    try {
-      const envelope = await encryptAuditRecordRsaHybrid(eventObj, ac.rsaPublicKeySpkiB64);
+    let serverRelayedNtfy = false;
+    const apiAuditUrl = resolveServerApiUrl('/api/family/audit');
 
-      // 1) Always write to 24/7 Cloud Audit Stream (works even when user's PC is completely turned OFF!)
-      if (ac.auditTopic) {
+    if (apiAuditUrl) {
+      try {
+        const envForServer = await encryptAuditRecordRsaHybrid(
+          Object.assign({}, baseEvent, { pushedDirectNtfy: false }),
+          ac.rsaPublicKeySpkiB64
+        );
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 2600);
+        const sr = await fetch(apiAuditUrl, {
+          method: 'POST',
+          mode: 'cors',
+          signal: ctrl.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ envelope: envForServer })
+        });
+        clearTimeout(tid);
+        if (sr.ok) {
+          serverRelayedNtfy = true;
+          const pill = $('connStatusPill');
+          if (pill) pill.textContent = '⚡ 고정링크 + 실시간 서버 연동됨';
+        }
+      } catch (e) {}
+    }
+
+    // If PC is OFF (live server unreachable), push directly to Owner's private NTFY channel so ONLY Owner sees it immediately!
+    if (!serverRelayedNtfy && ac.ownerAlertTopic) {
+      try {
+        const kstStr = new Date(baseEvent.loginAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+        await fetch('https://ntfy.sh/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({
+            topic: ac.ownerAlertTopic,
+            title: `🔑 [가족포털 로그인 · PC꺼짐모드] ${baseEvent.profileName}`,
+            message: [
+              `• 접속자: ${baseEvent.visitorName} (${baseEvent.authRole})`,
+              `• 접속시각: ${kstStr}`,
+              `• 접속기기: ${baseEvent.device}`,
+              `• 네트워크: ${baseEvent.ip} (${baseEvent.location || '확인됨'})`
+            ].join('\n'),
+            priority: 4,
+            tags: ['key', 'house']
+          })
+        });
+      } catch (e) {}
+    }
+
+    // Always write RSA-OAEP-2048 encrypted audit record to 24/7 Cloud Audit Queue
+    if (ac.auditTopic) {
+      try {
+        const cloudEnv = await encryptAuditRecordRsaHybrid(
+          Object.assign({}, baseEvent, { pushedDirectNtfy: true }),
+          ac.rsaPublicKeySpkiB64
+        );
         fetch(`https://ntfy.sh/${encodeURIComponent(ac.auditTopic)}`, {
           method: 'POST',
           headers: {
@@ -321,39 +482,23 @@
             Title: 'RE-Family-Audit-Encrypted',
             Cache: 'yes'
           },
-          body: JSON.stringify(envelope)
+          body: JSON.stringify(cloudEnv)
         }).catch(() => {});
-      }
-
-      // 2) Also write directly to local/tunnel server if currently reachable
-      const targetEndpoints = [];
-      if (isSameOriginServer) {
-        targetEndpoints.push('/api/family/audit');
-      } else if (ac.liveTunnelHint) {
-        targetEndpoints.push(`${ac.liveTunnelHint}/api/family/audit`);
-      }
-      for (const ep of targetEndpoints) {
-        fetch(ep, {
-          method: 'POST',
-          mode: 'cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ envelope })
-        })
-          .then((r) => {
-            if (r.ok) {
-              const pill = $('connStatusPill');
-              if (pill) pill.textContent = '⚡ 고정링크 + 실시간 서버 동기화됨';
-            }
-          })
-          .catch(() => {});
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
   }
 
   async function loadAndDecryptAdminAuditLogs() {
     const p = STATE.unlockedProfile;
     if (!p || !p.auditConfig || !p.auditConfig.isAdmin || !p.auditConfig.rsaPrivateKeyPkcs8B64) return;
     const ac = p.auditConfig;
+
+    // Populate Admin NTFY Controls
+    if ($('adminNtfyTopicInput')) {
+      $('adminNtfyTopicInput').value = ac.ownerPrivateNtfyTopic || ac.ownerAlertTopic || '';
+      $('adminNtfyEnableCheck').checked = ac.ownerNtfyLoginPushEnabled !== false;
+    }
+
     const tbody = $('auditLogsTbody');
     if (tbody) {
       tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted);">클라우드 및 서버 감사 로그를 RSA-2048 개인키로 복호화 중...</td></tr>';
@@ -362,11 +507,10 @@
     const byId = new Map();
     if (Array.isArray(ac.archivedLogs)) {
       for (const item of ac.archivedLogs) {
-        if (item && item.eventId) byId.set(item.eventId, item);
+        if (item && item.eventId && item.loginAt) byId.set(item.eventId, item);
       }
     }
 
-    // Pull local server archived logs if on local/tunnel server
     const isSameOriginServer = !/github\.io$/i.test(window.location.hostname);
     if (isSameOriginServer) {
       try {
@@ -375,14 +519,13 @@
           const lj = await lr.json();
           if (lj && Array.isArray(lj.logs)) {
             for (const item of lj.logs) {
-              if (item && item.eventId) byId.set(item.eventId, item);
+              if (item && item.eventId && item.loginAt) byId.set(item.eventId, item);
             }
           }
         }
       } catch (e) {}
     }
 
-    // Pull 24/7 Cloud Audit Queue (captures every login that occurred while PC was turned OFF!)
     if (ac.auditTopic) {
       try {
         const res = await fetch(`https://ntfy.sh/${encodeURIComponent(ac.auditTopic)}/json?poll=1`, {
@@ -398,7 +541,7 @@
               const env = JSON.parse(outer.message);
               if (env && env.k && env.iv && env.ct) {
                 const dec = await decryptAuditEnvelopeRsaHybrid(env, ac.rsaPrivateKeyPkcs8B64);
-                if (dec && dec.eventId) {
+                if (dec && dec.eventId && dec.loginAt && dec.kind !== 'PIN_CHANGE_SYNC') {
                   byId.set(dec.eventId, dec);
                 }
               }
@@ -457,9 +600,901 @@
   }
 
   /* ========================================================================
-     3. ZERO-GUESS STATUTORY & MORTGAGE CALCULATION ENGINE
+     3. LIVE INTERACTIVE FAMILY CONDITION ENGINE & 3-WAY LEGAL EVALUATION
      ======================================================================== */
-  // 주택도시기금 신생아 특례 디딤돌 공식 소득구간 × 만기(10/15/20/30년) 기본 특례금리표 (5년 고정)
+  function evaluateFamily1Conditions(c) {
+    const netOwnCash = Math.max(
+      0,
+      (Number(c.leaseDepositReturnManwon) || 0) +
+        (Number(c.savingsCashManwon) || 0) -
+        (Number(c.leaseLoanPayoffManwon) || 0)
+    );
+    const inc = Number(c.annualIncomeManwon) || 0;
+
+    // Birth month check (24 months window & 2025+ Incheon 1.0 check)
+    let monthsOld = null;
+    let birthYear = null;
+    if (/^\d{4}-\d{2}$/.test(String(c.babyBirthYm || ''))) {
+      const [y, m] = c.babyBirthYm.split('-').map(Number);
+      birthYear = y;
+      const now = new Date();
+      monthsOld = (now.getFullYear() - y) * 12 + (now.getMonth() + 1 - m);
+    }
+    const within2YearsNewborn = monthsOld === null ? true : monthsOld <= 24;
+    const after2025Birth = birthYear === null ? null : birthYear >= 2025;
+
+    // 1) LOAN LEGAL EVALUATION
+    let loanStatus = 'status-ok';
+    let loanVerdict = '';
+    let loanSummary = '';
+    let recLoanProduct = 'NEWBORN_DIDIMDOL';
+
+    const incomeCapManwon = c.earnerType === 'DUAL_UNDER_130M' ? 20000 : 13000;
+    const assetOver = c.netAssetStatus === 'OVER_511M';
+    const incomeOver = inc > 0 && inc > incomeCapManwon;
+
+    if (!within2YearsNewborn || assetOver || incomeOver) {
+      recLoanProduct = c.firstTimeStatus === 'FIRST_TIME' ? 'BANK_FIRST_TIME' : 'BANK_MORTGAGE';
+      loanStatus = 'status-warn';
+      const reasons = [];
+      if (!within2YearsNewborn) reasons.push('출생 후 24개월 경과');
+      if (assetOver) reasons.push('순자산 5.11억 원 초과');
+      if (incomeOver) reasons.push(`연소득 ${formatManwon(inc)} > 기준상한 ${formatManwon(incomeCapManwon)}`);
+      loanVerdict = `신생아 특례 디딤돌 요건 초과 (${reasons.join(' · ')}) → 시중은행 주담대 전환`;
+      loanSummary = `디딤돌 대신 시중은행 주담대(${c.firstTimeStatus === 'FIRST_TIME' ? '생애최초 LTV 70%' : '비규제 LTV 70% / 규제 LTV 40%'}, 스트레스 DSR 3단계 +3.0%p)를 적용해 매수 가능 물건지를 계산합니다.`;
+    } else {
+      const unknowns = [];
+      if (inc <= 0) unknowns.push('연소득');
+      if (c.earnerType === 'UNKNOWN' && inc > 13000) unknowns.push('맞벌이 여부');
+      if (c.netAssetStatus === 'UNKNOWN') unknowns.push('순자산 5.11억 이하 여부');
+      loanStatus = unknowns.length > 0 ? 'status-warn' : 'status-ok';
+      loanVerdict =
+        unknowns.length > 0
+          ? `신생아 특례 디딤돌 유력 (확인 필요: ${unknowns.join(', ')})`
+          : '🟢 신생아 특례 디딤돌 적격 (9억·85㎡↓ 최대 4억 · LTV 70%)';
+      loanSummary = `순수 가용 자기자본 ${formatManwon(netOwnCash)} + 신생아 디딤돌(최대 4억, 연 1.80%~4.50% 구간금리) 조합이 가능합니다.${unknowns.length > 0 ? ` 단, 현재 [${unknowns.join(', ')}] 항목이 '모름/미입력' 상태이므로 서류 확인 전까지 확정 단정하지 않습니다.` : ''}`;
+    }
+
+    // 2) SUBSCRIPTION LEGAL EVALUATION
+    let subStatus = 'status-ok';
+    let subVerdict = '';
+    let subSummary = '';
+    if (c.subAccountSpec === 'UNDER_DEP250') {
+      subStatus = 'status-warn';
+      subVerdict = '⚠️ 민영 추첨제 예치금 부족 (공고일 전 250만 원 채우면 해금 / 무순위 줍줍은 즉시 가능)';
+      subSummary =
+        '민영주택 청약은 입주자모집공고일 당일까지 인천 거주 기준 최소 250만 원(85㎡ 이하)이 통장에 예치되어야 1순위가 됩니다. 반면 무순위 사후접수(줍줍)는 통장 예치금과 무관하게 지금 즉시 추첨 가능합니다!';
+    } else if (c.subAccountSpec === 'UNKNOWN') {
+      subStatus = 'status-warn';
+      subVerdict = '🟡 무주택·신생아 자격 충족 (통장 가입기간·예치금 확인 필요)';
+      subSummary =
+        'LH/행복주택 거주로 무주택세대구성원 자격은 100% 충족하여 무순위 사후접수(계양 카이브 유보라·청라 아크원 푸르지오)는 즉시 지원 가능하며, 본청약(신생아특공·민영 추첨제)은 청약홈에서 통장 예치금(인천 거주 85㎡ 이하 250만 원 이상 여부)만 확인하면 확정됩니다.';
+    } else {
+      const areaNote = c.subAccountSpec === 'Y2_DEP1000' ? '전 면적(중대형 추첨 포함)' : '전용 85㎡ 이하';
+      subVerdict = `🟢 신생아·신혼 특공${c.firstTimeStatus === 'FIRST_TIME' ? ' + 생애최초 특공' : ''} + 민영 추첨제(${areaNote}) + 무순위 줍줍 전면 가능!`;
+      subSummary = `${c.incheonResidency === 'OVER_2Y' ? '인천 2년+ 당해 1순위 우선공급 및 ' : ''}수도권 전 지역(하남·서울·성남·광명·김포) ${areaNote} 민영 추첨제·특공 지원 요건을 충족합니다.`;
+    }
+
+    // 3) TAX & SUBSIDY LEGAL EVALUATION
+    const taxStatus = 'status-ok';
+    const taxVerdict = within2YearsNewborn
+      ? '🟢 출산·양육 취득세 최대 500만 원 감면 + 인천 6억↓ 1.0 이자지원 연계'
+      : '🟢 생애최초/일반 취득세 적용';
+    const taxSummary = `12억 이하 1주택 매수 시 「지방세특례제한법」 제36조의5에 따라 산출 취득세 최대 500만 원 공제가 적용됩니다. ${
+      after2025Birth === true && (inc <= 13000 || inc === 0)
+        ? '또한 2025년 이후 출생아 조건에 해당하여 인천시 6억 이하·85㎡ 이하 매수 시 [인천 i+ 1.0 대출 이자지원] 중복 신청이 가능합니다.'
+        : after2025Birth === null
+        ? '(신생아 출생연월이 2025년 이후인지 확인되면 인천시 1.0 이자지원 중복 여부도 확정됩니다.)'
+        : ''
+    }`;
+
+    return {
+      netOwnCashManwon: netOwnCash,
+      annualIncomeManwon: inc,
+      existingDebtManwon: Number(c.otherAnnualDebtManwon) || 0,
+      recLoanProduct,
+      recTaxMode: within2YearsNewborn ? 'NEWBORN_CHILDBIRTH' : c.firstTimeStatus === 'FIRST_TIME' ? 'FIRST_TIME' : 'BASIC_1HOME',
+      cards: [
+        {
+          domain: '① 은행·기금 대출 법적 판단 (주택도시기금 / 금융위 감독규정)',
+          status: loanStatus,
+          verdict: loanVerdict,
+          summary: loanSummary,
+          basisHtml: `
+            <ul>
+              <li><b>신생아 특례 디딤돌 근거:</b> 국토교통부 주택도시기금 구입자금 규정 — 대출접수일 기준 2년 내 출산(2023.1.1 이후 출생), 무주택 세대주, 대상주택 <b>9억 원 이하 · 전용 85㎡ 이하</b>, 순자산 <b>5.11억 원 이하</b>, 소득 외벌이 1.3억(맞벌이 각 1.3억 이하 조건 합산 2.0억) 이하 시 <b>수도권 LTV 70% · 최대한도 4억 원</b>(2025.6.27 대책 이후 조정 한도).</li>
+              <li><b>기존 임대보증금 정산 근거:</b> 현재 LH/행복주택 퇴거 시 반환보증금(${formatManwon(c.leaseDepositReturnManwon)})에서 기존 보증금대출 상환액(${formatManwon(c.leaseLoanPayoffManwon)})을 뺀 순회수금에 보유 예금(${formatManwon(c.savingsCashManwon)})을 더한 <b>${formatManwon(netOwnCash)}</b>을 실제 자기자본으로 반영했습니다.</li>
+            </ul>
+          `
+        },
+        {
+          domain: '② 아파트 청약 법적 판단 (주택공급에 관한 규칙)',
+          status: subStatus,
+          verdict: subVerdict,
+          summary: subSummary,
+          basisHtml: `
+            <ul>
+              <li><b>임대주택 거주 무주택 근거:</b> 「주택공급에 관한 규칙」 제2조제4호 및 제53조 — LH 매입/국민임대·행복주택 임차인은 주택 소유자가 아니므로 완벽한 <b>무주택세대구성원</b>입니다.</li>
+              <li><b>민영 추첨제 예치금 거주지 기준 원칙:</b> 「주택공급에 관한 규칙」 제9조제3항 및 [별표 2] — 청약통장 예치기준금액은 분양 아파트가 있는 지역(서울 300만 등)이 아니라 <b>모집공고일 현재 청약자의 주민등록 거주지(인천광역시: 전용 85㎡ 이하 250만 원, 102㎡ 이하 400만 원, 135㎡ 이하 700만 원, 전면적 1,000만 원)</b>로 판정합니다!</li>
+              <li><b>신생아 특공·우선공급 근거:</b> 동 규칙 제35조·제40조·제41조·제43조 — 모집공고일 현재 2세 미만 자녀가 있으면 공공분양 뉴:홈 신생아 특공 및 민영 신혼·생애최초 특공 내 신생아 우선공급/추첨(30%) + 일반공급 추첨제에 중복·단계별 도전이 가능합니다.</li>
+            </ul>
+          `
+        },
+        {
+          domain: '③ 세법(취득세) · 지자체 이자지원 판단 (지방세특례제한법)',
+          status: taxStatus,
+          verdict: taxVerdict,
+          summary: taxSummary,
+          basisHtml: `
+            <ul>
+              <li><b>출산·양육 취득세 감면 근거:</b> 「지방세특례제한법」 제36조의5 (2028.12.31까지 시행) — 출산일 후 5년 이내 취득가액 12억 원 이하 1가구 1주택 취득 시 산출 취득세 <b>500만 원 이하 전액 면제, 500만 원 초과 시 500만 원 공제</b> (생애최초 제36조의3의 200만 원 공제와 중복은 불가하므로 더 큰 500만 원 감면 적용).</li>
+              <li><b>인천시 아이(i)+ 집드림 1.0 대출 근거:</b> 인천광역시 공식 공고 기준 — 2025년 이후 출생 자녀 가구가 인천시 내 전용 85㎡ 이하·실거래가 6억 원 이하 주택 매수 시 부부합산 소득 1.3억 이하 요건 하에 정부 신생아 특례 디딤돌과 <b>중복 연계</b>하여 대출잔액 3억 한도 내 이자 지원(연 최대 300만 원, 5년).</li>
+            </ul>
+          `
+        }
+      ],
+      scenarios: [
+        {
+          id: 'F1_SCEN_DIDIMDOL',
+          badge: '매매 1순위 추천',
+          title: '상황 1: 신생아 특례 디딤돌(최대 4억) 활용 실거주 아파트 매매',
+          desc: `내 가용자본(${formatManwon(netOwnCash)}) + 저금리 디딤돌(LTV 70%, 최대 4억) + 취득세 500만 감면으로 매수 가능한 9억·85㎡ 이하 실매물을 희망순위대로 검색합니다.`,
+          actionTab: 'tab-sales',
+          loanProduct: 'NEWBORN_DIDIMDOL',
+          onlyAffordable: true,
+          onlyDidimdol: true
+        },
+        {
+          id: 'F1_SCEN_BANK',
+          badge: '매매 대안 비교',
+          title: '상황 2: 시중은행 주담대(생애최초/일반 LTV 70%) 활용 아파트 매매',
+          desc: '소득·순자산 기준 초과 시 또는 9억/85㎡ 초과 아파트까지 넓혀 볼 때 시중은행 주담대(스트레스 DSR 3단계 반영) 기준으로 검색합니다.',
+          actionTab: 'tab-sales',
+          loanProduct: c.firstTimeStatus === 'FIRST_TIME' ? 'BANK_FIRST_TIME' : 'BANK_MORTGAGE',
+          onlyAffordable: true,
+          onlyDidimdol: false
+        },
+        {
+          id: 'F1_SCEN_LOTTERY',
+          badge: '청약 추첨·줍줍',
+          title: '상황 3: 신생아·신혼 특공 + 민영 추첨제 + 무순위 줍줍(계양·청라 등)',
+          desc: '현재 내 통장·거주지 조건으로 바로 넣을 수 있는 본청약 추첨·특공 공고와 통장 차감 없는 무순위 사후접수 공고를 확인합니다.',
+          actionTab: 'tab-subs',
+          subFilter: 'ELIGIBLE'
+        },
+        {
+          id: 'F1_SCEN_RENTAL',
+          badge: '주거비 최소화',
+          title: '상황 4: 신생아 1순위 매입임대 · 행복주택 넓은 평형 전환 · 천원주택',
+          desc: '목돈을 아끼면서 넓은 평형으로 갈아탈 수 있는 LH 신생아 매입임대(12/16 마감 등), SH 미리내집, 인천 천원주택 공고를 확인합니다.',
+          actionTab: 'tab-rentals',
+          rentFilter: 'NEWBORN'
+        }
+      ]
+    };
+  }
+
+  function evaluateFamily2Conditions(c) {
+    // 1. Effective cash based on selected pre-sale disposal actions
+    let netOwnCash = Number(c.baseAvailCashManwon) || 20000;
+    if (c.seoulSharePlan === 'SELL_FIRST') netOwnCash += Number(c.seoulShareNetCashManwon) || 0;
+    if (c.ggVillaPlan === 'SELL_FIRST') netOwnCash += Number(c.ggVillaNetCashManwon) || 0;
+
+    // 2. Count homes BEFORE purchase & AFTER 6-month disposal commitment for BANK LOAN rules
+    const seoulKeptAtBuy = c.seoulSharePlan !== 'SELL_FIRST';
+    const ggKeptAtBuy = c.ggVillaPlan !== 'SELL_FIRST';
+    const homesAtBuyForBank = (seoulKeptAtBuy ? 1 : 0) + (ggKeptAtBuy ? 1 : 0);
+
+    const seoulRemainAfter6m = c.seoulSharePlan === 'KEEP';
+    const ggRemainAfter6m = c.ggVillaPlan === 'KEEP';
+    const homesAfter6mForBank = (seoulRemainAfter6m ? 1 : 0) + (ggRemainAfter6m ? 1 : 0);
+
+    // BANK LOAN VERDICT (6.27 & 10.15 Rules — completely independent from Subscription & Tax small-home exemptions!)
+    let loanAllowed = false;
+    let loanStatus = 'status-danger';
+    let loanVerdict = '';
+    let loanSummary = '';
+    let recLoanProduct = 'FAM2_KEEP_NO_LOAN';
+
+    if (homesAtBuyForBank >= 2) {
+      loanAllowed = false;
+      recLoanProduct = 'FAM2_KEEP_NO_LOAN';
+      loanStatus = 'status-danger';
+      loanVerdict = '🔴 [은행 대출 불가 · LTV 0%] 매수 시점 등기상 2주택(서울 지분 + 경기 빌라) 보유 상태';
+      loanSummary =
+        '은행 주담대 심사(2025.6.27 대책)에서는 청약법의 소형·저가 특례나 세법의 1억 이하 제외가 적용되지 않고 등기상 지분도 1주택으로 봅니다! 대출이 반드시 필요하므로 두 건 중 최소 1건을 [매수 전 선매각]하고 나머지 1건을 [6개월 내 처분조건]으로 바꾸셔야 주담대(규제 40% / 비규제 70%)가 열립니다.';
+    } else if (homesAtBuyForBank === 1 && homesAfter6mForBank === 0) {
+      loanAllowed = true;
+      recLoanProduct = 'FAM2_DISPOSAL_BANK';
+      loanStatus = 'status-ok';
+      loanVerdict = '🟢 [처분조건부 1주택 주담대 해금!] 규제 LTV 40% · 비규제 LTV 70% 대출 가능';
+      loanSummary = `1건을 선매각하여 1주택 상태에서 매수하고 남은 1건을 6개월 내 처분 약정하므로 수도권 주담대가 정상 승인됩니다! 합산 가용자기자본 ${formatManwon(netOwnCash)} + 은행 대출 레버리지로 실거주 아파트 매수가 가능합니다.`;
+    } else if (homesAtBuyForBank === 0) {
+      loanAllowed = true;
+      recLoanProduct = 'BANK_MORTGAGE';
+      loanStatus = 'status-ok';
+      loanVerdict = '🟢 [완전 무주택 주담대 해금!] 규제 LTV 40% · 비규제 LTV 70% (스트레스 DSR 3단계)';
+      loanSummary = `기존 지분과 경기 빌라를 모두 매수 전 정리하여 완전 무주택자로 주담대를 받으며, 합산 자기자본 ${formatManwon(netOwnCash)}을 온전히 투입할 수 있습니다.`;
+    } else {
+      // 1 home at buy, but plan = KEEP -> becomes 2-homeowner without disposal!
+      loanAllowed = false;
+      recLoanProduct = 'FAM2_KEEP_NO_LOAN';
+      loanStatus = 'status-danger';
+      loanVerdict = '🔴 [은행 대출 불가 · LTV 0%] 남은 1주택을 처분하지 않고 계속 보유(추가 매수) 시 다주택 차단';
+      loanSummary =
+        '6·27 대책상 수도권에서 기존 1주택을 처분하지 않고 추가 주택을 구입하면 비처분 다주택 취득이 되어 주택구입용 주담대가 불가합니다. 남은 1건을 [매수 후 6개월 내 처분조건]으로 전환하면 즉시 대출이 열립니다.';
+    }
+
+    if (c.cashSourceType === 'CORP_MIXED') {
+      loanSummary += ' ⚠️ 주의: 법인 자금을 개인 주택 매수에 직접 쓰면 가지급금·배당세 및 자금조달계획서 소명 문제가 생기므로 세무사를 통해 적법한 급여/배당/상환 처리 후 개인 자금화해야 합니다.';
+    }
+
+    // SUBSCRIPTION LEGAL VERDICT (주택공급에 관한 규칙 제53조 — separate from Bank Loan!)
+    // Inheritance share exception: 제53조제1호 (상속으로 주택의 공유지분을 취득한 사실이 판명되어 부적격 통보 후 3개월 내 처분 시 무주택)
+    const seoulCountInSub =
+      !seoulKeptAtBuy ? 0 : c.seoulShareOrigin === 'INHERITANCE' ? 0 : 1;
+    const ggCountInSubRaw = !ggKeptAtBuy ? 0 : 1;
+    const totalRawHomesForSub = seoulCountInSub + ggCountInSubRaw;
+
+    // Check 제53조제9호 소형·저가주택 무주택 간주 특례 (ONLY applies for 민영 일반공급 when totalRawHomesForSub === 1!)
+    let smallLowPriceExemptInPrivateSub = false;
+    let smallLowPriceUnknown = false;
+    if (totalRawHomesForSub === 1) {
+      if (seoulCountInSub === 1) {
+        if (
+          (c.seoulSharePubPrice === 'UNDER_100M' || c.seoulSharePubPrice === '100M_TO_160M') &&
+          c.seoulShareArea === 'UNDER_60'
+        ) {
+          smallLowPriceExemptInPrivateSub = true;
+        } else if (c.seoulSharePubPrice === 'UNKNOWN' || c.seoulShareArea === 'UNKNOWN') {
+          smallLowPriceUnknown = true;
+        }
+      } else if (ggCountInSubRaw === 1) {
+        if (
+          (c.ggVillaPubPrice === 'UNDER_100M' || c.ggVillaPubPrice === '100M_TO_160M') &&
+          c.ggVillaArea === 'UNDER_60'
+        ) {
+          smallLowPriceExemptInPrivateSub = true;
+        } else if (c.ggVillaPubPrice === 'UNKNOWN' || c.ggVillaArea === 'UNKNOWN') {
+          smallLowPriceUnknown = true;
+        }
+      }
+    }
+
+    let subStatus = 'status-warn';
+    let subVerdict = '';
+    let subSummary = '';
+    let canApplyPrivateMainLottery = false;
+    let canApplyPostUnranked = false;
+
+    if (totalRawHomesForSub === 0) {
+      canApplyPostUnranked = true;
+      canApplyPrivateMainLottery = c.subBankbookStatus === 'RANK1_READY' || c.subBankbookStatus === 'NEW_OPEN_RANK2';
+      subStatus = 'status-ok';
+      subVerdict = '🟢 [청약법상 완전 무주택!] 무순위 사후접수(줍줍) + 임의공급 + 민영 추첨제 가능';
+      subSummary =
+        c.subBankbookStatus === 'RANK1_READY'
+          ? '청약법상 무주택세대구성원 + 1순위 통장 보유로 무순위 사후접수(줍줍)와 민영 일반공급 1순위 무주택 우선추첨(75%) 모두 지원 가능합니다!'
+          : '청약법상 무주택 요건이 해결되어 통장 없이도 [무순위 사후접수(줍줍)]와 [임의공급] 모두 가능하며, 통장 확인/개설 시 민영 일반공급 추첨제도 열립니다.';
+    } else if (smallLowPriceExemptInPrivateSub) {
+      // MAGIC SPLIT CASE: Bank sees 1 home (needs 6m disposal for loan), while Private Subscription sees 0 homes (무주택 간주)!
+      canApplyPrivateMainLottery = c.subBankbookStatus === 'RANK1_READY' || c.subBankbookStatus === 'NEW_OPEN_RANK2';
+      canApplyPostUnranked = false; // 제53조제9호 단서: 민영 일반공급에만 적용, 무순위(사후)/공공/특공에는 미적용!
+      subStatus = 'status-ok';
+      subVerdict = '🟢 [청약·대출 분리 특례 발동!] 민영 일반공급 추첨제에서는 법적 [무주택자] 인정!';
+      subSummary =
+        '매우 중요한 법적 차이: 남은 1채가 전용 60㎡ 이하 & 수도권 공시가 1.6억 이하 1호이므로, 은행 대출에서는 처분조건부 1주택으로 심사하지만 「주택공급에 관한 규칙」 제53조제9호에 따라 [민영주택 일반공급 추첨제/가점제]에서는 무주택자로 간주됩니다! (단, 통장 보유 확인 필요 · 무순위 사후접수에는 소형저가 특례 미적용)';
+    } else if (totalRawHomesForSub === 1) {
+      canApplyPrivateMainLottery = c.subBankbookStatus === 'RANK1_READY' || c.subBankbookStatus === 'NEW_OPEN_RANK2';
+      subStatus = 'status-warn';
+      subVerdict = smallLowPriceUnknown
+        ? '🟡 [청약 1주택 · 공시가/면적 확인 시 무주택 특례 가능] 민영 추첨제(1주택 처분조건) & 임의공급 가능'
+        : '🟡 [청약법상 1주택 세대] 무통장 임의공급 즉시 가능 + 통장 보유 시 민영 추첨제(1주택 물량) 가능';
+      subSummary =
+        '1주택 상태에서는 ① 통장 없이 [임의공급·순번추첨 동호지정] 즉시 가능하며, ② 청약통장 1순위 보유 시 민영주택 일반공급 추첨제의 기존주택 처분조건부/유주택 추첨 물량에 지원할 수 있습니다.';
+    } else {
+      // 2 homes in subscription
+      canApplyPrivateMainLottery = c.subBankbookStatus === 'NEW_OPEN_RANK2';
+      subStatus = 'status-warn';
+      subVerdict = '🟠 [청약법상 2주택 세대] 무통장 임의공급·동호지정 추첨 즉시 가능 (무주택 줍줍은 제한)';
+      subSummary =
+        '현재 지분+빌라 2건 보유 상태에서는 소형·저가주택 무주택 특례(1호 한정)가 배제됩니다. 따라서 [임의공급 · 순번추첨 동호지정 · 오피스텔 추첨]을 공략하되, 당첨 후 잔금 대출이 반드시 필요하므로 입주 잔금 전까지 기존 주택 정리 계획을 병행해야 합니다.';
+    }
+
+    // TAX LEGAL VERDICT (지방세법 시행령 제28조의2 — separate from both Loan & Subscription!)
+    function isTaxExcludedHome(kept, pubPrice, zone) {
+      if (!kept) return { excluded: true, unknown: false };
+      if (pubPrice === 'UNKNOWN' || zone === 'UNKNOWN') return { excluded: false, unknown: true };
+      if (pubPrice === 'UNDER_100M' && zone === 'NON_REDEV') return { excluded: true, unknown: false };
+      return { excluded: false, unknown: false };
+    }
+    const sTax = isTaxExcludedHome(seoulKeptAtBuy, c.seoulSharePubPrice, c.seoulShareZone);
+    const gTax = isTaxExcludedHome(ggKeptAtBuy, c.ggVillaPubPrice, c.ggVillaZone);
+
+    let taxCountExisting = (sTax.excluded ? 0 : 1) + (gTax.excluded ? 0 : 1);
+    const hasTaxUnknown = (seoulKeptAtBuy && sTax.unknown) || (ggKeptAtBuy && gTax.unknown);
+
+    let taxStatus = 'status-ok';
+    let taxVerdict = '';
+    let taxSummary = '';
+    let recTaxMode = 'BASIC_1HOME';
+
+    if (taxCountExisting === 0 && !hasTaxUnknown) {
+      recTaxMode = 'BASIC_1HOME';
+      taxStatus = 'status-ok';
+      taxVerdict = '🟢 [세법상 기본 취득세율 1.1%~3.3%!] 기존 주택 모두 주택수 제외(또는 선매각)';
+      taxSummary =
+        '비정비구역 & 전체 공시가격 1억 원 이하 주택은 보유 채수와 무관하게 취득세 중과 주택수에서 제외되므로(선매각 포함), 신규 아파트를 개인 명의로 매수할 때 중과 없이 1주택 기본세율(6억 이하 1.1%)이 적용됩니다!';
+    } else if (taxCountExisting === 1 && !hasTaxUnknown && homesAfter6mForBank === 0) {
+      recTaxMode = 'BASIC_1HOME';
+      taxStatus = 'status-ok';
+      taxVerdict = '🟢 [일시적 2주택 기본세율 1.1%~3.3%] 남은 1주택 법정기한 내 처분 시 중과 배제';
+      taxSummary =
+        '취득 시점 세법상 1주택이 남아 있더라도 신규 주택 취득 후 법정 기한(조정대상지역 등 3년 이내, 단 은행 주담대 약정은 6개월 이내) 내 기존 주택을 처분하면 일시적 2주택 특례로 1~3% 기본 취득세율이 적용됩니다.';
+    } else if (hasTaxUnknown) {
+      recTaxMode = taxCountExisting >= 2 && homesAfter6mForBank > 0 ? 'REG_2HOME' : 'BASIC_1HOME';
+      taxStatus = 'status-warn';
+      taxVerdict = '🟡 [공시가격·정비구역 확인 필수] 확인 전까지 취득세 중과 여부 단정 불가';
+      taxSummary =
+        '현재 서울 공유지분 빌라의 [전체 공시가격 1억 이하 여부] 또는 [재개발·모아타운 정비구역 여부]가 "아직 모름"으로 선택되어 있습니다. 만약 전체 공시가가 1억 초과이거나 정비구역인데 처분 없이 규제지역 아파트를 사면 8.4%~12.4% 중과세가 나오므로 등기 전 반드시 확인해야 합니다.';
+    } else {
+      recTaxMode = taxCountExisting >= 2 ? 'MULTI_3_OR_CORP' : 'REG_2HOME';
+      taxStatus = 'status-danger';
+      taxVerdict = `🔴 [취득세 중과 주의!] 세법상 기존 ${taxCountExisting}주택 산입 → 조정지역 매수 시 8.4%~12.4% 중과`;
+      taxSummary =
+        '정비구역 지정 또는 전체 공시가 1억 초과 주택이 미처분 상태로 남아 다주택 취득이 되므로 조정대상지역(하남·동탄·성남·서울·광명) 매수 시 중과세율이 적용됩니다. 비규제지역(인천·김포·용인 처인구, 2주택까지 기본세율)을 택하거나 매수 전 선처분으로 중과를 피하세요.';
+    }
+
+    return {
+      netOwnCashManwon: netOwnCash,
+      annualIncomeManwon: Number(c.annualIncomeManwon) || 0,
+      existingDebtManwon: Number(c.existingAnnualDebtManwon) || 0,
+      loanAllowed,
+      canApplyPrivateMainLottery,
+      canApplyPostUnranked,
+      totalRawHomesForSub,
+      smallLowPriceExemptInPrivateSub,
+      recLoanProduct,
+      recTaxMode,
+      cards: [
+        {
+          domain: '① 은행 주택담보대출 판정 (금융위 6·27 및 10·15 대책)',
+          status: loanStatus,
+          verdict: loanVerdict,
+          summary: loanSummary,
+          basisHtml: `
+            <ul>
+              <li><b>청약·세법과의 결정적 차이:</b> 은행 주담대 심사에서는 청약법상 소형·저가 특례(제53조제9호)나 지방세법상 공시가 1억 이하 제외(시행령 제28조의2)를 인정하지 않고, 건축물대장·등기부등본상 주택 공유지분(1/4)도 1주택으로 합산합니다.</li>
+              <li><b>수도권 대출 해금 공식 근거:</b> 「2025.6.27 가계부채 관리 강화방안」 및 「10.15 대책」에 따라 수도권 2주택 이상 보유자는 구입자금 주담대가 LTV 0%이나, <b>1건을 선매각하여 1주택자가 된 뒤 남은 1건을 처분조건부로 약정(6개월 내 전입 및 기존주택 처분)</b>하면 규제지역 <b>LTV 40%</b>(하남·동탄·성남·서울·광명), 비규제지역 <b>LTV 70%</b>(인천·김포·용인 처인구) 주담대가 정상 실행됩니다.</li>
+              <li><b>토지 보유 영향:</b> 주택 건물이 없는 별도 소규모 토지(농지·임야·나대지)는 주택담보대출 주택수에 포함되지 않습니다.</li>
+            </ul>
+          `
+        },
+        {
+          domain: '② 아파트 청약 자격 판정 (주택공급에 관한 규칙 제53조)',
+          status: subStatus,
+          verdict: subVerdict,
+          summary: subSummary,
+          basisHtml: `
+            <ul>
+              <li><b>공유지분 및 소형·저가주택 조문 근거:</b> 「주택공급에 관한 규칙」 제53조 본문상 주택의 공유지분을 소유한 경우도 주택 소유로 보며, 제53조제9호(전용 60㎡ 이하 & 수도권 공시가격 1.6억 이하 소형·저가주택 무주택 특례)는 <b>"세대원 전원이 1호 또는 1세대만을 소유한 경우"</b>에 한해 <b>민영주택 일반공급</b> 시 무주택으로 간주합니다.</li>
+              <li><b>상속 공유지분 특례 근거(제53조제1호):</b> 만약 서울 빌라 1/4 지분이 <b>상속</b>으로 취득한 공유지분이라면, 청약 당첨 후 사업주체로부터 부적격 통보를 받은 날부터 <b>3개월 이내에 그 지분을 처분</b>하면 처음부터 주택을 소유하지 않은 것으로 봅니다!</li>
+              <li><b>무통장 임의공급 근거:</b> 사업주체가 무순위 사후접수 후에도 미계약된 잔여 물량을 공급하는 <b>임의공급·선착순 동호지정</b>은 주택수·청약통장 제한이 없습니다. (단, 잔금 대출을 받으려면 잔금일 전까지 위 ①번 은행 대출의 주택 처분 요건을 별도로 충족해야 합니다.)</li>
+            </ul>
+          `
+        },
+        {
+          domain: '③ 취득세·법인 세법 판정 (지방세법 제13조의2 · 시행령 제28조의2)',
+          status: taxStatus,
+          verdict: taxVerdict,
+          summary: taxSummary,
+          basisHtml: `
+            <ul>
+              <li><b>1억 이하 주택수 제외 및 공유지분 함정 근거:</b> 「지방세법 시행령」 제28조의2제1호 — 취득 당시 시가표준액(공시가격) 1억 원 이하 주택은 보유 수와 관계없이 취득세 중과 주택수에서 제외되나, <b>① 공유지분은 지분 가액이 아니라 '전체 주택의 시가표준액'이 1억 원 이하</b>여야 하고, <b>② 「도시 및 주거환경정비법」상 정비구역 또는 모아타운(소규모주택정비 사업시행구역)으로 지정·고시된 지역은 1억 이하라도 제외되지 않고 주택수에 포함</b>됩니다.</li>
+              <li><b>본인명의 법인 주의 근거:</b> 「지방세법」 제13조의2제2항 — 법인이 주택을 유상 취득하면 주택가액·지역 무관 <b>12% 중과세율</b>이 단일 적용되며 가계 주담대도 불가하므로 반드시 개인 명의로 취득해야 합니다.</li>
+            </ul>
+          `
+        }
+      ],
+      scenarios: [
+        {
+          id: 'F2_SCEN_LOAN_1SELL',
+          badge: '대출필수 · 최우선 추천',
+          title: '상황 A: 경기 빌라 선매각 + 서울 지분 처분조건부 주담대 실거주 매매',
+          desc: '대출이 반드시 필요한 가족 2 핵심 해법! 1건 선매각으로 1주택 처분조건부 주담대(규제 40% / 비규제 70%)를 열고 회수현금+가용현금(2억+)으로 매수 가능한 아파트를 검색합니다.',
+          actionTab: 'tab-sales',
+          applyPatch: { ggVillaPlan: 'SELL_FIRST', seoulSharePlan: 'DISPOSE_6M' },
+          onlyAffordable: true
+        },
+        {
+          id: 'F2_SCEN_LOAN_2SELL',
+          badge: '자기자본·한도 극대화',
+          title: '상황 B: 지분+빌라 2건 모두 정리 후 완전 무주택 주담대 & 무순위/추첨 병행',
+          desc: '두 건 모두 매각해 자기자본(3억+)을 극대화하고 취득세 중과 위험을 0%로 만든 뒤, 주담대 매매와 무주택 무순위 줍줍을 동시에 노립니다.',
+          actionTab: 'tab-sales',
+          applyPatch: { ggVillaPlan: 'SELL_FIRST', seoulSharePlan: 'SELL_FIRST' },
+          onlyAffordable: true
+        },
+        {
+          id: 'F2_SCEN_SUB_LOTTERY',
+          badge: '청약 추첨 개별활용',
+          title: '상황 C: 현재 내 조건(및 1건 정리/통장 시나리오)으로 가능한 청약 추첨·임의공급',
+          desc: '무통장·유주택 즉시 가능한 임의공급/동호지정 공고와, 1건 소형저가 정리·통장 보유 시 열리는 민영 일반공급 추첨제 공고를 분리 확인합니다.',
+          actionTab: 'tab-subs',
+          subFilter: 'ELIGIBLE'
+        },
+        {
+          id: 'F2_SCEN_KEEP_CASH',
+          badge: '미처분 비교용',
+          title: '상황 D: 기존 2건 미처분 유지 시 (대출 LTV 0% · 가용현금 범위 매수)',
+          desc: '기존 지분과 빌라를 하나도 팔지 않을 경우 6·27 대책상 주담대가 0원이 되므로 순수 가용현금만으로 접근 가능한 물건지를 비교합니다.',
+          actionTab: 'tab-sales',
+          applyPatch: { ggVillaPlan: 'KEEP', seoulSharePlan: 'KEEP' },
+          onlyAffordable: true
+        }
+      ]
+    };
+  }
+
+  function evaluateOwnerConditions(c) {
+    return {
+      netOwnCashManwon: Number(c.ownCashManwon) || 15000,
+      annualIncomeManwon: Number(c.annualIncomeManwon) || 4800,
+      existingDebtManwon: 0,
+      recLoanProduct: 'BANK_FIRST_TIME',
+      recTaxMode: 'FIRST_TIME',
+      cards: [
+        {
+          domain: '① 내 청약 세대분리 판정 (2027-01-15 화성 동탄 전입)',
+          status: 'status-ok',
+          verdict: '🟢 2027-01-15 동탄구 단독세대주 전입 시 무주택 세대주 완전 해금',
+          summary: '전입 전에는 무통장 임의공급·청년특공(나눔형/선택형) 위주로 공략하고, 1/15 전입 이후 모집공고분부터 화성 당해 및 수도권 전체 무순위 사후접수·생애최초·추첨제가 열립니다.',
+          basisHtml: '<ul><li>「주택공급에 관한 규칙」 제4조 및 제53조 — 입주자모집공고일 현재 주민등록표 기준 단독세대주 분리 시 부모님 주택과 분리되어 무주택세대구성원 자격이 확정됩니다.</li></ul>'
+        },
+        {
+          domain: '② 내 향후 매수/분양 대출 판정',
+          status: 'status-ok',
+          verdict: '🟢 생애최초 LTV 70% 및 청년 정책모기지 활용 가능',
+          summary: `입력 자기자본 ${formatManwon(c.ownCashManwon)} · 연소득 ${formatManwon(c.annualIncomeManwon)} 기준으로 희망지역(1순위 하남·동탄 / 2순위 성남·서울 / 3순위 용인) 한도를 시뮬레이션합니다.`,
+          basisHtml: '<ul><li>생애최초 주택구입자는 수도권·규제지역에서도 LTV 최대 70%(스트레스 DSR 3단계 범위 내) 적용이 가능합니다.</li></ul>'
+        },
+        {
+          domain: '③ 내 취득세 감면 판정',
+          status: 'status-ok',
+          verdict: '🟢 생애최초 취득세 감면 (12억 이하 최대 200만 원 공제)',
+          summary: '「지방세특례제한법」 제36조의3에 따라 향후 첫 내집마련 시 산출 취득세에서 최대 200만 원(소형주택 요건 충족 시 최대 300만 원) 감면이 적용됩니다.',
+          basisHtml: '<ul><li>「지방세특례제한법」 제36조의3 (2028.12.31까지 연장 시행 중).</li></ul>'
+        }
+      ],
+      scenarios: [
+        {
+          id: 'OWN_SCEN_SUBS',
+          badge: '1/15 동탄 전입 연동',
+          title: '상황 1: 지금 즉시 가능(임의·청년특공) & 1/15 전입 후 해금 무순위 줍줍 보기',
+          desc: '1순위 하남·동탄 → 2순위 성남·서울 → 3순위 용인 순으로 청약·줍줍 공고를 확인합니다.',
+          actionTab: 'tab-subs',
+          subFilter: 'ALL'
+        },
+        {
+          id: 'OWN_SCEN_SALES',
+          badge: '내 자금 시뮬레이션',
+          title: '상황 2: 내 자기자본 + 생애최초 주담대 기준 희망지역 실매물 시세 확인',
+          desc: '하남·동탄·성남·서울·용인 실매물 가격대와 필요 자금을 미리 비교합니다.',
+          actionTab: 'tab-sales',
+          onlyAffordable: false
+        }
+      ]
+    };
+  }
+
+  function getCurrentLegalEvaluation() {
+    const pid = STATE.unlockedProfile.profileId;
+    if (pid === 'family1') return evaluateFamily1Conditions(STATE.condState);
+    if (pid === 'family2') return evaluateFamily2Conditions(STATE.condState);
+    return evaluateOwnerConditions(STATE.condState);
+  }
+
+  function syncConditionEvaluationToCalculator(evalRes) {
+    if (!evalRes) return;
+    $('calcOwnCashManwon').value = evalRes.netOwnCashManwon;
+    $('calcAnnualIncomeManwon').value = evalRes.annualIncomeManwon;
+    $('calcExistingDebtManwon').value = evalRes.existingDebtManwon;
+    if (evalRes.recLoanProduct) $('calcLoanProduct').value = evalRes.recLoanProduct;
+    if (evalRes.recTaxMode) $('calcTaxMode').value = evalRes.recTaxMode;
+  }
+
+  function renderLiveConditionEditor() {
+    const pid = STATE.unlockedProfile.profileId;
+    const c = STATE.condState;
+    const container = $('condInputsContainer');
+
+    if (pid === 'family1') {
+      $('condEditorTitle').textContent = '⚙️ [가족 1] 인천 신생아·신혼부부 세부 조건 직접 입력 & 실시간 맞춤 판독기';
+      container.innerHTML = `
+        <div class="cond-field">
+          <label for="f1_income">부부합산 세전 연소득 (만원 · 모르면 0)</label>
+          <input type="number" id="f1_income" class="input-control" data-ckey="annualIncomeManwon" data-ctype="num" value="${c.annualIncomeManwon}" min="0" step="100" />
+          <div class="cond-hint">0 입력 시 추측하지 않고 '소득 미확인'으로 정직 표기</div>
+        </div>
+        <div class="cond-field">
+          <label for="f1_earner">부부 소득 형태 (디딤돌 한도 구간용)</label>
+          <select id="f1_earner" class="input-control" data-ckey="earnerType">
+            <option value="UNKNOWN" ${c.earnerType === 'UNKNOWN' ? 'selected' : ''}>아직 정확히 모름 (미확인)</option>
+            <option value="DUAL_UNDER_130M" ${c.earnerType === 'DUAL_UNDER_130M' ? 'selected' : ''}>맞벌이 (부부 각자 1.3억 이하 · 합산 2억 한도)</option>
+            <option value="SINGLE" ${c.earnerType === 'SINGLE' ? 'selected' : ''}>외벌이 (합산 1.3억 한도)</option>
+          </select>
+        </div>
+        <div class="cond-field">
+          <label for="f1_dep">현재 LH/행복주택 퇴거 반환예정 보증금 (만원)</label>
+          <input type="number" id="f1_dep" class="input-control" data-ckey="leaseDepositReturnManwon" data-ctype="num" value="${c.leaseDepositReturnManwon}" min="0" step="100" />
+          <div class="cond-hint">예: 7,000만 원이면 7000 입력</div>
+        </div>
+        <div class="cond-field">
+          <label for="f1_sav">보유 현금 · 예적금 합계 (만원)</label>
+          <input type="number" id="f1_sav" class="input-control" data-ckey="savingsCashManwon" data-ctype="num" value="${c.savingsCashManwon}" min="0" step="100" />
+          <div class="cond-hint">보증금과 자동 합산되어 매수 자기자본으로 반영</div>
+        </div>
+        <div class="cond-field">
+          <label for="f1_payoff">퇴거 시 갚을 기존 임대보증금 대출 (만원)</label>
+          <input type="number" id="f1_payoff" class="input-control" data-ckey="leaseLoanPayoffManwon" data-ctype="num" value="${c.leaseLoanPayoffManwon}" min="0" step="100" />
+          <div class="cond-hint">반환 보증금에서 자동 차감 계산됩니다</div>
+        </div>
+        <div class="cond-field">
+          <label for="f1_asset">부부 순자산 가액 (5.11억 이하 여부)</label>
+          <select id="f1_asset" class="input-control" data-ckey="netAssetStatus">
+            <option value="UNKNOWN" ${c.netAssetStatus === 'UNKNOWN' ? 'selected' : ''}>아직 정확히 모름 (미확인)</option>
+            <option value="UNDER_511M" ${c.netAssetStatus === 'UNDER_511M' ? 'selected' : ''}>5억 1,100만 원 이하 확실 (디딤돌 적격)</option>
+            <option value="OVER_511M" ${c.netAssetStatus === 'OVER_511M' ? 'selected' : ''}>5억 1,100만 원 초과 (시중은행 전환)</option>
+          </select>
+        </div>
+        <div class="cond-field">
+          <label for="f1_sub">청약통장 가입기간 · 예치금 현황</label>
+          <select id="f1_sub" class="input-control" data-ckey="subAccountSpec">
+            <option value="UNKNOWN" ${c.subAccountSpec === 'UNKNOWN' ? 'selected' : ''}>통장 가입됨 · 세부 예치금은 아직 모름</option>
+            <option value="Y2_DEP250" ${c.subAccountSpec === 'Y2_DEP250' ? 'selected' : ''}>2년 이상 + 예치금 250만 원 이상 (인천거주 85㎡↓ 충족)</option>
+            <option value="Y2_DEP1000" ${c.subAccountSpec === 'Y2_DEP1000' ? 'selected' : ''}>2년 이상 + 예치금 1,000만 원 이상 (중대형 추첨 포함 전면적)</option>
+            <option value="Y1_DEP250" ${c.subAccountSpec === 'Y1_DEP250' ? 'selected' : ''}>1년~2년 미만 + 예치금 250만 원 이상 (민영 1순위 충족)</option>
+            <option value="UNDER_DEP250" ${c.subAccountSpec === 'UNDER_DEP250' ? 'selected' : ''}>예치금 250만 원 미만 (모집공고 전 추가입금 필요)</option>
+          </select>
+        </div>
+        <div class="cond-field">
+          <label for="f1_first">과거 주택 소유 이력 &amp; 아기 출생연월</label>
+          <div style="display:flex; gap:6px;">
+            <select id="f1_first" class="input-control" data-ckey="firstTimeStatus" style="flex:1.2;">
+              <option value="UNKNOWN" ${c.firstTimeStatus === 'UNKNOWN' ? 'selected' : ''}>소유이력 모름</option>
+              <option value="FIRST_TIME" ${c.firstTimeStatus === 'FIRST_TIME' ? 'selected' : ''}>부부 생애최초 무소유</option>
+              <option value="PRIOR_HISTORY" ${c.firstTimeStatus === 'PRIOR_HISTORY' ? 'selected' : ''}>과거 소유이력 있음</option>
+            </select>
+            <input type="month" id="f1_birth" class="input-control" data-ckey="babyBirthYm" value="${esc(c.babyBirthYm)}" style="flex:1;" />
+          </div>
+          <div class="cond-hint">출생 후 2년 내 특례 &amp; 2025년 이후 인천 1.0 이자지원 판정</div>
+        </div>
+      `;
+    } else if (pid === 'family2') {
+      $('condEditorTitle').textContent =
+        '⚙️ [가족 2] 보유 지분·빌라·법인·자금 조건 직접 입력 & 대출·청약·세법 3원 분리 진단기';
+      container.innerHTML = `
+        <div class="cond-field">
+          <label for="f2_spub">① 서울 1/4 지분 빌라의 [빌라 전체 공시가격]</label>
+          <select id="f2_spub" class="input-control" data-ckey="seoulSharePubPrice">
+            <option value="UNKNOWN" ${c.seoulSharePubPrice === 'UNKNOWN' ? 'selected' : ''}>아직 모름 (미확인 — 중과 주의 표기)</option>
+            <option value="UNDER_100M" ${c.seoulSharePubPrice === 'UNDER_100M' ? 'selected' : ''}>빌라 전체 공시가 1억 원 이하</option>
+            <option value="100M_TO_160M" ${c.seoulSharePubPrice === '100M_TO_160M' ? 'selected' : ''}>전체 1억 초과 ~ 1.6억 원 이하</option>
+            <option value="OVER_160M" ${c.seoulSharePubPrice === 'OVER_160M' ? 'selected' : ''}>전체 1.6억 원 초과</option>
+          </select>
+          <div class="cond-hint">주의: 내 1/4 지분값이 아니라 빌라 전체 공시가 기준(지방세법)</div>
+        </div>
+        <div class="cond-field">
+          <label for="f2_szone">서울 지분 빌라 정비구역 &amp; 취득원인</label>
+          <div style="display:flex; gap:6px;">
+            <select id="f2_szone" class="input-control" data-ckey="seoulShareZone">
+              <option value="UNKNOWN" ${c.seoulShareZone === 'UNKNOWN' ? 'selected' : ''}>정비구역 모름</option>
+              <option value="NON_REDEV" ${c.seoulShareZone === 'NON_REDEV' ? 'selected' : ''}>비정비구역(일반)</option>
+              <option value="REDEV_ZONE" ${c.seoulShareZone === 'REDEV_ZONE' ? 'selected' : ''}>재개발·모아타운 지정</option>
+            </select>
+            <select id="f2_sorig" class="input-control" data-ckey="seoulShareOrigin">
+              <option value="UNKNOWN" ${c.seoulShareOrigin === 'UNKNOWN' ? 'selected' : ''}>취득원인 모름</option>
+              <option value="PURCHASE_GIFT" ${c.seoulShareOrigin === 'PURCHASE_GIFT' ? 'selected' : ''}>매매·증여 지분</option>
+              <option value="INHERITANCE" ${c.seoulShareOrigin === 'INHERITANCE' ? 'selected' : ''}>상속 공유지분</option>
+            </select>
+          </div>
+          <div class="cond-hint">상속 지분은 청약법 제53조제1호 무주택 예외 해당 가능</div>
+        </div>
+        <div class="cond-field">
+          <label for="f2_splan">서울 1/4 지분 실행 계획 &amp; 매각 시 회수금(만원)</label>
+          <div style="display:flex; gap:6px;">
+            <select id="f2_splan" class="input-control" data-ckey="seoulSharePlan" style="flex:1.4;">
+              <option value="DISPOSE_6M" ${c.seoulSharePlan === 'DISPOSE_6M' ? 'selected' : ''}>매수 후 6개월 내 처분조건</option>
+              <option value="SELL_FIRST" ${c.seoulSharePlan === 'SELL_FIRST' ? 'selected' : ''}>매수 전 선매각(지분정리)</option>
+              <option value="KEEP" ${c.seoulSharePlan === 'KEEP' ? 'selected' : ''}>처분 안 함(계속 보유)</option>
+            </select>
+            <input type="number" class="input-control" data-ckey="seoulShareNetCashManwon" data-ctype="num" value="${c.seoulShareNetCashManwon}" min="0" step="500" style="flex:0.8;" title="선매각 시 순회수 현금(만원)" />
+          </div>
+        </div>
+        <div class="cond-field">
+          <label for="f2_gpub">② 경기도 1억 미만 소형 빌라 공시가·정비구역</label>
+          <div style="display:flex; gap:6px;">
+            <select id="f2_gpub" class="input-control" data-ckey="ggVillaPubPrice">
+              <option value="UNDER_100M" ${c.ggVillaPubPrice === 'UNDER_100M' ? 'selected' : ''}>공시가 1억 이하</option>
+              <option value="100M_TO_160M" ${c.ggVillaPubPrice === '100M_TO_160M' ? 'selected' : ''}>1억~1.6억 이하</option>
+              <option value="UNKNOWN" ${c.ggVillaPubPrice === 'UNKNOWN' ? 'selected' : ''}>공시가 모름</option>
+            </select>
+            <select id="f2_gzone" class="input-control" data-ckey="ggVillaZone">
+              <option value="UNKNOWN" ${c.ggVillaZone === 'UNKNOWN' ? 'selected' : ''}>정비구역 모름</option>
+              <option value="NON_REDEV" ${c.ggVillaZone === 'NON_REDEV' ? 'selected' : ''}>비정비구역</option>
+              <option value="REDEV_ZONE" ${c.ggVillaZone === 'REDEV_ZONE' ? 'selected' : ''}>정비구역</option>
+            </select>
+          </div>
+        </div>
+        <div class="cond-field">
+          <label for="f2_gplan">경기 소형 빌라 실행 계획 &amp; 매각 회수금(만원)</label>
+          <div style="display:flex; gap:6px;">
+            <select id="f2_gplan" class="input-control" data-ckey="ggVillaPlan" style="flex:1.4;">
+              <option value="SELL_FIRST" ${c.ggVillaPlan === 'SELL_FIRST' ? 'selected' : ''}>매수 전 선매각 (대출해금 추천)</option>
+              <option value="DISPOSE_6M" ${c.ggVillaPlan === 'DISPOSE_6M' ? 'selected' : ''}>매수 후 6개월 내 처분조건</option>
+              <option value="KEEP" ${c.ggVillaPlan === 'KEEP' ? 'selected' : ''}>처분 안 함(계속 보유)</option>
+            </select>
+            <input type="number" class="input-control" data-ckey="ggVillaNetCashManwon" data-ctype="num" value="${c.ggVillaNetCashManwon}" min="0" step="500" style="flex:0.8;" />
+          </div>
+          <div class="cond-hint">선매각 선택 시 회수금이 가용 자기자본에 자동 합산됩니다</div>
+        </div>
+        <div class="cond-field">
+          <label for="f2_cash">③ 곧 가용 가능한 현금(만원) &amp; 자금 출처</label>
+          <div style="display:flex; gap:6px;">
+            <input type="number" id="f2_cash" class="input-control" data-ckey="baseAvailCashManwon" data-ctype="num" value="${c.baseAvailCashManwon}" min="0" step="1000" style="flex:1;" />
+            <select class="input-control" data-ckey="cashSourceType" style="flex:1.1;">
+              <option value="UNKNOWN" ${c.cashSourceType === 'UNKNOWN' ? 'selected' : ''}>출처 미확인</option>
+              <option value="PERSONAL" ${c.cashSourceType === 'PERSONAL' ? 'selected' : ''}>순수 개인자금</option>
+              <option value="CORP_MIXED" ${c.cashSourceType === 'CORP_MIXED' ? 'selected' : ''}>법인자금 포함</option>
+            </select>
+          </div>
+        </div>
+        <div class="cond-field">
+          <label for="f2_bankbook">④ 부부 청약통장 보유 현황 (청약 추첨 판정용)</label>
+          <select id="f2_bankbook" class="input-control" data-ckey="subBankbookStatus">
+            <option value="UNKNOWN" ${c.subBankbookStatus === 'UNKNOWN' ? 'selected' : ''}>가입 여부 아직 모름 (무통장 임의공급 위주 + 조건부 안내)</option>
+            <option value="NONE" ${c.subBankbookStatus === 'NONE' ? 'selected' : ''}>청약통장 없음 (무통장 임의공급·선착순 전용)</option>
+            <option value="RANK1_READY" ${c.subBankbookStatus === 'RANK1_READY' ? 'selected' : ''}>본인 또는 배우자 1순위 통장 보유 (예치금 충족)</option>
+            <option value="NEW_OPEN_RANK2" ${c.subBankbookStatus === 'NEW_OPEN_RANK2' ? 'selected' : ''}>지금 신규 개설하여 2순위 추첨·향후 1순위 활용</option>
+          </select>
+        </div>
+        <div class="cond-field">
+          <label for="f2_inc">⑤ 부부합산 증빙 연소득(만원) &amp; 기존대출 연원리금</label>
+          <div style="display:flex; gap:6px;">
+            <input type="number" id="f2_inc" class="input-control" data-ckey="annualIncomeManwon" data-ctype="num" value="${c.annualIncomeManwon}" min="0" step="500" placeholder="연소득(만원)" />
+            <input type="number" class="input-control" data-ckey="existingAnnualDebtManwon" data-ctype="num" value="${c.existingAnnualDebtManwon}" min="0" step="100" placeholder="기존부채(만원)" />
+          </div>
+          <div class="cond-hint">중소기업 근로소득 + 법인 대표 급여/배당 증빙액 (0이면 미확인)</div>
+        </div>
+      `;
+    } else {
+      $('condEditorTitle').textContent = '⚙️ [내 전용] 동탄 전입 일정 · 가용 자본 · 연소득 빠른 설정';
+      container.innerHTML = `
+        <div class="cond-field">
+          <label>단독세대주 전입 스케줄</label>
+          <input type="text" class="input-control" value="2027-01-15 화성시 동탄구 전입 예정" readonly />
+        </div>
+        <div class="cond-field">
+          <label for="ow_cash">향후 분양/매수 가용 자기자본 (만원)</label>
+          <input type="number" id="ow_cash" class="input-control" data-ckey="ownCashManwon" data-ctype="num" value="${c.ownCashManwon}" min="0" step="500" />
+        </div>
+        <div class="cond-field">
+          <label for="ow_inc">연소득 (만원)</label>
+          <input type="number" id="ow_inc" class="input-control" data-ckey="annualIncomeManwon" data-ctype="num" value="${c.annualIncomeManwon}" min="0" step="100" />
+        </div>
+      `;
+    }
+
+    container.querySelectorAll('[data-ckey]').forEach((el) => {
+      const handler = () => {
+        const k = el.getAttribute('data-ckey');
+        const isNum = el.getAttribute('data-ctype') === 'num';
+        STATE.condState[k] = isNum ? Math.max(0, Number(el.value) || 0) : el.value;
+        saveProfilePrefs();
+        const evalRes = getCurrentLegalEvaluation();
+        renderLegal3WayAndScenarios(evalRes);
+        syncConditionEvaluationToCalculator(evalRes);
+        renderSubscriptionsTab();
+        renderCalculatorResults();
+      };
+      el.addEventListener('change', handler);
+      if (el.tagName === 'INPUT') el.addEventListener('input', handler);
+    });
+
+    const evalRes = getCurrentLegalEvaluation();
+    renderLegal3WayAndScenarios(evalRes);
+    syncConditionEvaluationToCalculator(evalRes);
+  }
+
+  function renderLegal3WayAndScenarios(evalRes) {
+    const grid = $('legal3WayGrid');
+    grid.innerHTML = (evalRes.cards || [])
+      .map(
+        (cd) => `
+      <article class="legal-card ${esc(cd.status)}">
+        <div class="legal-domain-tag">${esc(cd.domain)}</div>
+        <div class="legal-verdict-title">${esc(cd.verdict)}</div>
+        <div class="legal-summary-text">${esc(cd.summary)}</div>
+        <details class="basis-memo" style="margin-top:auto;">
+          <summary>📖 법적 근거 · 적용 조문 펼쳐보기</summary>
+          <div class="basis-body">${cd.basisHtml}</div>
+        </details>
+      </article>
+    `
+      )
+      .join('');
+
+    const scenGrid = $('scenarioCardsGrid');
+    scenGrid.innerHTML = (evalRes.scenarios || [])
+      .map(
+        (sc) => `
+      <div class="scenario-card ${STATE.activeScenarioId === sc.id ? 'active-scenario' : ''}">
+        <div class="scenario-head">
+          <span class="tag-pill info">${esc(sc.badge)}</span>
+        </div>
+        <div class="scenario-title">${esc(sc.title)}</div>
+        <div class="scenario-desc">${esc(sc.desc)}</div>
+        <button type="button" class="btn btn-primary btn-sm" data-scenid="${esc(sc.id)}" style="margin-top:auto; width:100%;">
+          🔍 이 상황으로 물건지 · 공고 검색하기
+        </button>
+      </div>
+    `
+      )
+      .join('');
+
+    scenGrid.querySelectorAll('button[data-scenid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sc = (evalRes.scenarios || []).find((x) => x.id === btn.getAttribute('data-scenid'));
+        if (!sc) return;
+        STATE.activeScenarioId = sc.id;
+        if (sc.applyPatch) {
+          Object.assign(STATE.condState, sc.applyPatch);
+          saveProfilePrefs();
+          renderLiveConditionEditor();
+        }
+        const latestEval = getCurrentLegalEvaluation();
+        syncConditionEvaluationToCalculator(latestEval);
+        if (sc.loanProduct) $('calcLoanProduct').value = sc.loanProduct;
+        if (typeof sc.onlyAffordable === 'boolean') $('onlyAffordableCheck').checked = sc.onlyAffordable;
+        if (typeof sc.onlyDidimdol === 'boolean') $('onlyDidimdolCheck').checked = sc.onlyDidimdol;
+        if (sc.subFilter) {
+          STATE.subFilter = sc.subFilter;
+          document
+            .querySelectorAll('#subsFilterBar .chip-btn')
+            .forEach((b) => b.classList.toggle('active', b.getAttribute('data-subflt') === sc.subFilter));
+        }
+        if (sc.rentFilter) {
+          STATE.rentFilter = sc.rentFilter;
+          document
+            .querySelectorAll('#rentalsFilterBar .chip-btn')
+            .forEach((b) => b.classList.toggle('active', b.getAttribute('data-rentflt') === sc.rentFilter));
+        }
+        refreshAllViews();
+        switchTab(sc.actionTab || 'tab-sales');
+        $(sc.actionTab || 'tab-sales').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  }
+
+  // Dynamic per-notice subscription eligibility reflecting live user-edited conditions!
+  function evaluateNoticeForCurrentEditedState(s) {
+    const pid = STATE.unlockedProfile.profileId;
+    const c = STATE.condState;
+    const tags = s.tags || {};
+
+    if (pid === 'family1') {
+      if (tags.isCancelResupply && s.regionKey !== 'incheon') {
+        return {
+          eligible: false,
+          badge: '⚪ [해당 시·군 거주자 전용] 타 지역 계약취소분 제한',
+          detail: '계약취소주택 재공급은 해당 시·군 거주 무주택세대주에게만 공급됩니다.',
+          basis: '「주택공급에 관한 규칙」 제47조의3 (불법전매·공급질서교란 등으로 취소된 주택의 재공급 거주지 요건)'
+        };
+      }
+      if (tags.isArbitrary || tags.isPostUnranked) {
+        return {
+          eligible: true,
+          badge: tags.isPostUnranked
+            ? '🟢 [무순위 줍줍 추첨 가능!] 무주택세대구성원 충족 · 청약통장 차감 없음'
+            : '🟢 [무통장 임의공급 추첨 가능!] 통장 예치금·차감 무관 즉시 지원',
+          detail: s.family1 ? s.family1.detail : '',
+          basis:
+            '「주택공급에 관한 규칙」 제2조제4호(공공임대 거주자 무주택 인정) 및 무순위 사후접수 요건. 당첨 시 잔금 대출은 신생아 특례 디딤돌(9억·85㎡ 이하, 최대 4억) 또는 시중은행 주담대(LTV 70%)와 별도 연계 가능합니다.'
+        };
+      }
+      if (c.subAccountSpec === 'UNDER_DEP250') {
+        return {
+          eligible: false,
+          badge: '🟡 [통장 예치금 보완 필요] 인천 거주 기준 250만 원 미만 선택됨',
+          detail: '이미 입주자모집공고일이 지난 본청약은 예치금 추가 납입분이 인정되지 않으나, 향후 신규 모집공고 전날까지 250만 원 이상 채우면 바로 1순위 추첨/특공이 열립니다!',
+          basis: '「주택공급에 관한 규칙」 제9조제3항 및 [별표 2] (입주자모집공고일 현재 거주지 기준 예치금액 충족 필수)'
+        };
+      }
+      return {
+        eligible: true,
+        badge: s.family1 ? s.family1.badge : '🟢 신생아 특공·추첨 가능',
+        detail: s.family1 ? s.family1.detail : '',
+        basis:
+          '「주택공급에 관한 규칙」 제35조·제40조·제41조(2세 미만 신생아 우선/특별공급) 및 제28조(민영주택 일반공급 추첨제) + [별표 2] 인천 거주자 예치금 기준'
+      };
+    }
+
+    if (pid === 'family2') {
+      const ev = evaluateFamily2Conditions(c);
+      if (tags.isArbitrary) {
+        return {
+          eligible: true,
+          badge: '🔥 [유주택·무통장 100% 추첨 가능!] 임의공급 · 순번추첨 동호지정',
+          detail:
+            '청약법상 통장 가입 여부나 서울 지분·경기 빌라 보유와 무관하게 지금 즉시 신청 가능합니다! 단, 당첨 후 잔금 대출이 반드시 필요하므로 입주 잔금 전까지 기존 주택 정리(6·27 대출규제 요건)를 별도로 맞추셔야 합니다.',
+          basis:
+            '청약 근거: 무순위 임의공급(청약통장·무주택 요건 미적용) / 대출 분리 근거: 2025.6.27 가계부채 대책상 수도권 잔금 주담대는 입주 전 기존 다주택 처분조건 충족 필수'
+        };
+      }
+      if (tags.isPostUnranked || tags.isCancelResupply) {
+        if (ev.canApplyPostUnranked) {
+          return {
+            eligible: true,
+            badge: '🟢 [기존 2건 선매각/상속특례 반영됨!] 무주택 전환 시 무순위 사후접수 가능',
+            detail: '설정하신 조건(매수/공고 전 완전 처분 또는 상속지분 제외)이 모집공고일 이전에 완료된 상태라면 무주택세대구성원으로서 무순위 줍줍 추첨이 가능합니다.',
+            basis: '「주택공급에 관한 규칙」 제53조 (모집공고일 현재 등기접수일/처분 완료 기준 무주택 판정)'
+          };
+        }
+        return {
+          eligible: false,
+          badge: '🔴 [청약법상 지원 제한] 무주택세대구성원 전용 (소형·저가 특례 미적용 구간)',
+          detail:
+            '무순위(사후) 및 계약취소 재공급은 세대원 전원 무주택이 필수이며, 제53조제9호 소형·저가주택 무주택 특례는 "민영 일반공급"에만 적용되고 무순위 사후접수에는 적용되지 않습니다.',
+          basis: '「주택공급에 관한 규칙」 제53조제9호 단서 (민영주택 일반공급 외 공공·특공·무순위 사후접수에서는 소형·저가주택도 유주택으로 산정)'
+        };
+      }
+      if (tags.isPublicSale) {
+        return {
+          eligible: false,
+          badge: '🔴 [공공분양 제한] 무주택세대구성원 + 청약저축 납입횟수 필수',
+          detail: '국민·공공분양은 소형·저가주택 무주택 간주 특례가 적용되지 않으며 장기간 납입한 청약통장이 필요합니다.',
+          basis: '「주택공급에 관한 규칙」 제27조 및 제53조제9호'
+        };
+      }
+      // Private APT Main Subscription (민영 일반공급 추첨제!)
+      if (ev.smallLowPriceExemptInPrivateSub && ev.canApplyPrivateMainLottery) {
+        return {
+          eligible: true,
+          badge: '🟢 [민영 일반공급 무주택 추첨제 가능!] 1건 소형·저가 특례 + 통장 반영',
+          detail:
+            '1건 선매각(또는 상속지분 제외)으로 남은 1채가 소형·저가주택(60㎡↓·공시가 1.6억↓)에 해당하여, 민영 일반공급 추첨제(무주택 우선 75% 물량 포함)에 무주택 자격으로 추첨 지원 가능합니다! (잔금 대출 시에는 남은 1채도 처분조건 약정 시 주담대 가능)',
+          basis: '청약: 「주택공급에 관한 규칙」 제28조(추첨제) 및 제53조제9호(소형·저가 1호 무주택 간주) / 대출: 6·27 대책 처분조건부 1주택 주담대 별도 적용'
+        };
+      }
+      if (ev.totalRawHomesForSub <= 1 && ev.canApplyPrivateMainLottery) {
+        return {
+          eligible: true,
+          badge: '🟡 [민영 일반공급 추첨제 지원 가능] 1주택 처분서약/후순위 추첨 물량',
+          detail:
+            '청약통장 보유 조건으로 민영주택 일반공급 추첨제(1주택 처분조건 또는 추첨 잔여물량)에 도전할 수 있으며, 기존 주택 처분조건과 은행 잔금대출 처분조건을 동시에 충족할 수 있습니다.',
+          basis: '「주택공급에 관한 규칙」 제28조 (민영주택 전용면적별 추첨제 비율 및 기존 1주택 처분서약 공급 규정)'
+        };
+      }
+      return {
+        eligible: false,
+        badge: '🟡 [조건 보완 시 추첨 가능] 청약통장 확인/개설 + 1건 이상 선처분 필요',
+        detail:
+          '현재 [청약통장 미확인/없음] 또는 [2주택 유지]로 설정되어 있습니다. 상단 조건창에서 부부 통장 유무를 확인해 변경하고 1건을 선매각으로 바꾸면 민영 일반공급 추첨 가능 여부가 즉시 재판독됩니다.',
+        basis: '「주택공급에 관한 규칙」 제28조 및 제53조'
+      };
+    }
+
+    return {
+      eligible: true,
+      badge: s.owner ? s.owner.badge : '🟢 확인 가능',
+      detail: '2027-01-15 화성시 동탄구 단독세대주 전입 기준 판독',
+      basis: '「주택공급에 관한 규칙」 제4조 및 제53조'
+    };
+  }
+
+  /* ========================================================================
+     4. ZERO-GUESS STATUTORY & MORTGAGE CALCULATION ENGINE
+     ======================================================================== */
   function lookupNewbornDidimdolBaseRate(annualIncomeManwon, termYears) {
     const idx = termYears <= 10 ? 0 : termYears <= 15 ? 1 : termYears <= 20 ? 2 : 3;
     const inc = Number(annualIncomeManwon) || 0;
@@ -471,30 +1506,14 @@
         baseRatePct: [2.65, 2.75, 2.85, 2.90][idx]
       };
     }
-    if (inc <= 2000) {
-      return { eligible: true, incomeUnconfirmed: false, bracketLabel: '부부합산 2,000만 원 이하 구간', baseRatePct: [1.80, 1.90, 2.00, 2.05][idx] };
-    }
-    if (inc <= 4000) {
-      return { eligible: true, incomeUnconfirmed: false, bracketLabel: '2,000만 원 초과 – 4,000만 원 이하 구간', baseRatePct: [2.05, 2.15, 2.25, 2.35][idx] };
-    }
-    if (inc <= 6000) {
-      return { eligible: true, incomeUnconfirmed: false, bracketLabel: '4,000만 원 초과 – 6,000만 원 이하 구간', baseRatePct: [2.35, 2.45, 2.55, 2.65][idx] };
-    }
-    if (inc <= 8500) {
-      return { eligible: true, incomeUnconfirmed: false, bracketLabel: '6,000만 원 초과 – 8,500만 원 이하 구간', baseRatePct: [2.65, 2.75, 2.85, 2.90][idx] };
-    }
-    if (inc <= 13000) {
-      return { eligible: true, incomeUnconfirmed: false, bracketLabel: '8,500만 원 초과 – 1억 3,000만 원 이하 구간', baseRatePct: [3.00, 3.10, 3.20, 3.30][idx] };
-    }
-    if (inc <= 15000) {
-      return { eligible: true, incomeUnconfirmed: false, dualEarnerRequired: true, bracketLabel: '1.3억 초과 – 1.5억 이하 (맞벌이 특례 구간 · 각 1.3억 이하 필수)', baseRatePct: [3.50, 3.60, 3.70, 3.80][idx] };
-    }
-    if (inc <= 17500) {
-      return { eligible: true, incomeUnconfirmed: false, dualEarnerRequired: true, bracketLabel: '1.5억 초과 – 1.75억 이하 (맞벌이 특례 구간 · 각 1.3억 이하 필수)', baseRatePct: [3.85, 3.95, 4.05, 4.15][idx] };
-    }
-    if (inc <= 20000) {
-      return { eligible: true, incomeUnconfirmed: false, dualEarnerRequired: true, bracketLabel: '1.75억 초과 – 2.0억 이하 (맞벌이 특례 상한 구간 · 각 1.3억 이하 필수)', baseRatePct: [4.20, 4.30, 4.40, 4.50][idx] };
-    }
+    if (inc <= 2000) return { eligible: true, incomeUnconfirmed: false, bracketLabel: '부부합산 2,000만 원 이하 구간', baseRatePct: [1.80, 1.90, 2.00, 2.05][idx] };
+    if (inc <= 4000) return { eligible: true, incomeUnconfirmed: false, bracketLabel: '2,000만 원 초과 – 4,000만 원 이하 구간', baseRatePct: [2.05, 2.15, 2.25, 2.35][idx] };
+    if (inc <= 6000) return { eligible: true, incomeUnconfirmed: false, bracketLabel: '4,000만 원 초과 – 6,000만 원 이하 구간', baseRatePct: [2.35, 2.45, 2.55, 2.65][idx] };
+    if (inc <= 8500) return { eligible: true, incomeUnconfirmed: false, bracketLabel: '6,000만 원 초과 – 8,500만 원 이하 구간', baseRatePct: [2.65, 2.75, 2.85, 2.90][idx] };
+    if (inc <= 13000) return { eligible: true, incomeUnconfirmed: false, bracketLabel: '8,500만 원 초과 – 1억 3,000만 원 이하 구간', baseRatePct: [3.00, 3.10, 3.20, 3.30][idx] };
+    if (inc <= 15000) return { eligible: true, incomeUnconfirmed: false, dualEarnerRequired: true, bracketLabel: '1.3억 초과 – 1.5억 이하 (맞벌이 특례 구간 · 각 1.3억 이하 필수)', baseRatePct: [3.50, 3.60, 3.70, 3.80][idx] };
+    if (inc <= 17500) return { eligible: true, incomeUnconfirmed: false, dualEarnerRequired: true, bracketLabel: '1.5억 초과 – 1.75억 이하 (맞벌이 특례 구간 · 각 1.3억 이하 필수)', baseRatePct: [3.85, 3.95, 4.05, 4.15][idx] };
+    if (inc <= 20000) return { eligible: true, incomeUnconfirmed: false, dualEarnerRequired: true, bracketLabel: '1.75억 초과 – 2.0억 이하 (맞벌이 특례 상한 구간 · 각 1.3억 이하 필수)', baseRatePct: [4.20, 4.30, 4.40, 4.50][idx] };
     return {
       eligible: false,
       reason: '부부합산 연소득 2억 원 초과로 신생아 특례 디딤돌 소득 요건(맞벌이 최대 2억)을 초과합니다.',
@@ -520,7 +1539,6 @@
     const m2 = Number(exclusiveM2) || 84;
     const isOver85 = m2 > 85.0;
 
-    // 1. 취득세 (지방세법 제11조 및 제13조의2)
     let baseAcqRatePct = 1.0;
     let formulaDesc = '';
     if (taxMode === 'REG_2HOME') {
@@ -565,7 +1583,6 @@
 
     const netAcqTaxManwon = Math.max(0, rawAcqTaxManwon - exemptionManwon);
 
-    // 지방교육세 & 농어촌특별세
     let localEduTaxManwon = 0;
     let ruralTaxManwon = 0;
     if (taxMode === 'REG_2HOME') {
@@ -576,13 +1593,11 @@
       ruralTaxManwon = isOver85 ? (P * 1.0) / 100 : 0;
     } else {
       localEduTaxManwon = netAcqTaxManwon * 0.1;
-      // 생애최초 감면 대상이 아닌 전용 85㎡ 초과 시 농특세 0.2%
       ruralTaxManwon = isOver85 && taxMode !== 'FIRST_TIME' ? (P * 0.2) / 100 : 0;
     }
 
     const totalTaxManwon = Number((netAcqTaxManwon + localEduTaxManwon + ruralTaxManwon).toFixed(1));
 
-    // 2. 공인중개사 중개보수 (공인중개사법 시행규칙 매매 상한요율 — 분양/청약은 0원!)
     let brokerRatePct = 0;
     let brokerBaseManwon = 0;
     let brokerVatManwon = 0;
@@ -599,29 +1614,27 @@
         brokerBaseManwon = Math.min(80, (P * 0.5) / 100);
       } else if (P < 90000) {
         brokerRatePct = 0.4;
-        brokerBaseManwon = (P * 0.4) / 100;
+        brokerBaseManwon = (P * 0.4) / 100);
       } else if (P < 120000) {
         brokerRatePct = 0.5;
-        brokerBaseManwon = (P * 0.5) / 100;
+        brokerBaseManwon = (P * 0.5) / 100);
       } else if (P < 150000) {
         brokerRatePct = 0.6;
-        brokerBaseManwon = (P * 0.6) / 100;
+        brokerBaseManwon = (P * 0.6) / 100);
       } else {
         brokerRatePct = 0.7;
-        brokerBaseManwon = (P * 0.7) / 100;
+        brokerBaseManwon = (P * 0.7) / 100);
       }
       brokerVatManwon = brokerBaseManwon * 0.1;
       brokerDesc = `공인중개사법 시행규칙 상한요율 ${brokerRatePct}% 적용: 상한 보수 ${brokerBaseManwon.toFixed(1)}만 원 + 일반과세 부가가치세(10%) ${brokerVatManwon.toFixed(1)}만 원 (간이과세 중개소 이용 시 부가세 감액 가능 · 상한 이내 협의 가능)`;
     }
     const totalBrokerManwon = Number((brokerBaseManwon + brokerVatManwon).toFixed(1));
 
-    // 3. 전자수입인지세 (인지세법 제3조제1항제1호 법정 고정 금액) + 등기/채권 예비비
     let stampTaxManwon = 0;
     if (P > 100000) stampTaxManwon = 35;
     else if (P > 10000) stampTaxManwon = 15;
     else stampTaxManwon = 0;
 
-    // 법무사 대행/셀프등기 및 국민주택채권 즉시매도 할인 추정 예비비 (정확히 미확정 항목임을 명시)
     const regLegalReserveManwon = Number((P <= 60000 ? 75 : 115).toFixed(1));
 
     return {
@@ -673,9 +1686,12 @@
       appliedRatePct = 0;
       maxAllowedLoanManwon = 0;
       if (inputs.loanProduct === 'FAM2_KEEP_NO_LOAN') {
-        rateExplanation = '2025.6.27 가계부채 관리방안(수도권 다주택자 구입목적 주담대 제한)에 따라 기존 지분(1/4) + 경기 빌라 2건 유지 시 LTV 0% (대출 0원) 적용';
-        limitBottleneckNote = '수도권 2주택(공유지분 포함) 보유 유지 시 주택구입용 주담대 불가 (LTV 0%)';
-        limitBreakdownBullets.push('법적 근거: 금융위원회·관계부처 합동 「수도권 중심 가계부채 관리 강화방안(2025.6.27)」 다주택자 수도권 주택구입 목적 주담대 차단');
+        rateExplanation =
+          '2025.6.27 가계부채 관리방안(수도권 다주택자 구입목적 주담대 제한)에 따라 기존 주택 비처분 유지 시 LTV 0% (대출 0원) 적용';
+        limitBottleneckNote = '수도권 다주택(공유지분 포함) 비처분 시 주택구입용 주담대 불가 (LTV 0%)';
+        limitBreakdownBullets.push(
+          '법적 근거: 금융위원회 「수도권 중심 가계부채 관리 강화방안(2025.6.27)」 — 대출이 반드시 필요한 경우 상단 조건창에서 1건 선매각 + 1건 처분조건으로 변경하세요.'
+        );
       } else {
         rateExplanation = '무대출 순수 자기자본 매수로 이자 0원';
         limitBottleneckNote = '사용자 선택: 무대출 현금 매수';
@@ -685,9 +1701,9 @@
         appliedRatePct = 0;
         maxAllowedLoanManwon = 0;
         const why = P > 90000 ? `주택가격 ${formatManwon(P)} > 상한 9억 원` : `전용면적 ${m2}㎡ > 상한 85㎡`;
-        rateExplanation = `신생아 특례 디딤돌 대상 주택 기준(${why}) 초과로 적용 불가 (시중은행 주담대로 변경해 확인하세요)`;
+        rateExplanation = `신생아 특례 디딤돌 대상 주택 기준(${why}) 초과로 적용 불가`;
         limitBottleneckNote = `대상주택 요건 미충족 (${why}) → 한도 0원`;
-        warnings.push(`선택하신 매물은 ${why}이므로 신생아 특례 디딤돌(9억 이하·85㎡ 이하 전용) 이용이 불가합니다.`);
+        warnings.push(`선택하신 매물은 ${why}이므로 신생아 특례 디딤돌 이용이 불가합니다. 시중은행 주담대로 변경해 확인하세요.`);
       } else {
         const lk = lookupNewbornDidimdolBaseRate(annualIncome, termYears);
         if (!lk.eligible) {
@@ -707,54 +1723,52 @@
 
           rateExplanation = `주택도시기금 신생아 특례 디딤돌 고시금리 [${lk.bracketLabel} · ${termYears}년 만기] 기본 연 ${lk.baseRatePct.toFixed(2)}% - 선택 우대금리 합계 ${totalPref.toFixed(2)}%p = 연 ${appliedRatePct.toFixed(2)}% (최저하한 연 1.20% 적용, 기본 5년간 특례 고정금리)`;
           if (lk.incomeUnconfirmed) {
-            warnings.push('부부합산 세전 연소득이 0(미입력)으로 되어 있어 임시 중간 소득구간 금리로 표시 중입니다. 정확한 소득 입력 시 실제 구간 금리가 확정됩니다.');
+            warnings.push('부부합산 연소득이 0(미확인)이므로 임시 중간 구간 금리로 표시 중입니다. 소득 입력 시 확정됩니다.');
           }
           if (lk.dualEarnerRequired) {
-            warnings.push('연소득 1.3억 초과~2억 이하 구간은 반드시 "맞벌이(부부 각자 연소득 1.3억 이하)" 및 "순자산 5.11억 이하"를 동시에 충족해야 합니다.');
+            warnings.push('연소득 1.3억 초과~2억 이하 구간은 맞벌이(부부 각자 1.3억 이하) 및 순자산 5.11억 이하 필수입니다.');
           }
 
-          const ltvPct = 70; // 수도권 기준 LTV 70%
-          const ltvCap = Math.floor((P * ltvPct) / 100);
-          const fundAbsCap = 40000; // 2025.6.27 이후 신생아 특례 디딤돌 현행 최대한도 4억
+          const ltvCap = Math.floor((P * 70) / 100);
+          const fundAbsCap = 40000;
           const dtiRes = computeMaxPrincipalByDtiOrDsr(annualIncome, existDebt, appliedRatePct, termYears, 60);
 
           maxAllowedLoanManwon = Math.min(ltvCap, fundAbsCap, dtiRes.maxLoanManwon);
           limitBreakdownBullets = [
             `① LTV 한도 (수도권 70%): ${formatManwon(P)} × 70% = ${formatManwon(ltvCap)}`,
-            `② 주택도시기금 신생아 특례 디딤돌 절대 한도 (2025.6.27 이후 현행 기준): 최대 4억 원 (40,000만 원)`,
+            `② 주택도시기금 신생아 특례 디딤돌 절대 한도 (2025.6.27 이후 현행 기준): 최대 4억 원`,
             dtiRes.unconfirmed
-              ? '③ DTI 60% 한도: 연소득 미입력(0) 상태이므로 DTI 상한 계산 보류 (연소득 입력 시 즉시 반영)'
-              : `③ DTI 60% 소득 역산 한도 (연 가용상환액 ${formatManwon(dtiRes.availAnnualManwon)} · 금리 ${appliedRatePct.toFixed(2)}%): ${formatManwon(dtiRes.maxLoanManwon)}`
+              ? '③ DTI 60% 한도: 연소득 미입력(0) 상태이므로 보류'
+              : `③ DTI 60% 소득 역산 한도 (연 가용상환액 ${formatManwon(dtiRes.availAnnualManwon)}): ${formatManwon(dtiRes.maxLoanManwon)}`
           ];
-          limitBottleneckNote = `위 3가지 법정 상한 중 가장 작은 값인 ${formatManwon(maxAllowedLoanManwon)} 적용`;
+          limitBottleneckNote = `위 3가지 법정 상한 중 최소값인 ${formatManwon(maxAllowedLoanManwon)} 적용`;
         }
       }
     } else if (inputs.loanProduct === 'BOGEUMJARI') {
       if (P > 60000 || (annualIncome > 7000 && annualIncome > 0)) {
         maxAllowedLoanManwon = 0;
         appliedRatePct = Number(inputs.bankRatePct) || 4.05;
-        const why = P > 60000 ? '주택가격 6억 원 초과' : '부부합산 소득 7,000만 원 초과(신혼/다자녀 특례 외 일반 기준)';
+        const why = P > 60000 ? '주택가격 6억 원 초과' : '부부합산 소득 7,000만 원 초과';
         rateExplanation = `일반 보금자리론 요건(${why}) 초과로 한도 0원`;
         limitBottleneckNote = why;
-        warnings.push(`보금자리론 기본 요건(${why})을 초과합니다. 시중은행 주담대로 전환하여 확인해 보세요.`);
+        warnings.push(`보금자리론 요건(${why})을 초과합니다.`);
       } else {
         appliedRatePct = Number(inputs.bankRatePct) || 4.05;
         const ltvPct = isRegulated ? 55 : 70;
         const ltvCap = Math.floor((P * ltvPct) / 100);
-        const prodCap = 36000; // 일반 3.6억 (생애최초 4.2억)
+        const prodCap = 36000;
         const dtiPct = isRegulated ? 50 : 60;
         const dtiRes = computeMaxPrincipalByDtiOrDsr(annualIncome, existDebt, appliedRatePct, termYears, dtiPct);
         maxAllowedLoanManwon = Math.min(ltvCap, prodCap, dtiRes.maxLoanManwon);
-        rateExplanation = `한국주택금융공사(HF) 보금자리론 사용자 입력 예상 약정금리 연 ${appliedRatePct.toFixed(2)}% 적용 (실제 실행월 HF 고시금리 확인 필수)`;
+        rateExplanation = `한국주택금융공사(HF) 보금자리론 입력 약정금리 연 ${appliedRatePct.toFixed(2)}% 적용`;
         limitBreakdownBullets = [
           `① LTV 한도 (${ltvPct}%): ${formatManwon(ltvCap)}`,
-          `② 일반 보금자리론 상품 한도: 3억 6,000만 원`,
+          `② 일반 보금자리론 한도: 3억 6,000만 원`,
           dtiRes.unconfirmed ? `③ DTI ${dtiPct}% 한도: 연소득 미입력` : `③ DTI ${dtiPct}% 한도: ${formatManwon(dtiRes.maxLoanManwon)}`
         ];
         limitBottleneckNote = `보금자리론 최종 한도 ${formatManwon(maxAllowedLoanManwon)}`;
       }
     } else {
-      // 시중은행 주담대 (BANK_MORTGAGE | BANK_FIRST_TIME | FAM2_DISPOSAL_BANK)
       appliedRatePct = Number(inputs.bankRatePct) || 4.25;
       const isFirstTime = inputs.loanProduct === 'BANK_FIRST_TIME';
       const ltvPct = isFirstTime ? 70 : isRegulated ? 40 : 70;
@@ -765,19 +1779,21 @@
 
       maxAllowedLoanManwon = Math.min(ltvCap, priceTierCap, dsrRes.maxLoanManwon);
 
-      rateExplanation = `사용자 입력 시중은행 예상 약정금리 연 ${appliedRatePct.toFixed(2)}%로 실제 월 이자를 계산하며, 대출한도(DSR 40%) 심사 시에만 스트레스 DSR 3단계 가산금리(+3.00%p → 심사금리 연 ${stressEvalRatePct.toFixed(2)}%)를 적용했습니다.`;
+      rateExplanation = `시중은행 예상 약정금리 연 ${appliedRatePct.toFixed(2)}%로 실제 월 이자를 계산하며, 대출한도(DSR 40%) 심사 시에만 스트레스 DSR 3단계 가산금리(+3.00%p → 심사금리 연 ${stressEvalRatePct.toFixed(2)}%)를 적용했습니다.`;
       if (dsrRes.unconfirmed) {
-        warnings.push('연소득이 0(미입력)이어서 스트레스 DSR 40% 소득 한도가 반영되지 않았습니다. 연소득을 입력하셔야 실제 은행 승인 가능 한도가 정확히 계산됩니다.');
+        warnings.push('연소득이 0(미입력)이어서 스트레스 DSR 40% 소득 한도가 반영되지 않았습니다.');
       }
       if (inputs.loanProduct === 'FAM2_DISPOSAL_BANK') {
-        warnings.push('가족 2 처분조건 시나리오: 현재 2주택(서울 지분 1/4 + 경기 빌라) 상태에서는 최소 1건 선처분 + 나머지 1건 처분조건 약정(또는 2건 모두 매각) 및 6개월 내 전입 요건을 충족해야 이 대출 한도가 승인됩니다.');
+        warnings.push(
+          '처분조건부 주담대 요건: 1건 선매각 + 남은 1건 6개월 내 처분 및 신규주택 전입 약정 조건으로 승인되는 한도입니다.'
+        );
       }
       limitBreakdownBullets = [
         `① 지역 LTV 한도 (${regionMeta.shortLabel} ${isRegulated ? '규제기준' : '비규제기준'}${isFirstTime ? '·생애최초' : ''} LTV ${ltvPct}%): ${formatManwon(P)} × ${ltvPct}% = ${formatManwon(ltvCap)}`,
-        `② 2025.10.15 대책 수도권·규제 시가 구간별 주담대 상한 (${P <= 150000 ? '15억 이하 최대 6억' : P <= 250000 ? '15~25억 이하 최대 4억' : '25억 초과 최대 2억'}): ${formatManwon(priceTierCap)}`,
+        `② 2025.10.15 대책 시가 구간별 주담대 상한 (${P <= 150000 ? '15억 이하 최대 6억' : P <= 250000 ? '15~25억 이하 최대 4억' : '25억 초과 최대 2억'}): ${formatManwon(priceTierCap)}`,
         dsrRes.unconfirmed
           ? `③ 스트레스 DSR 3단계(DSR 40%, 심사금리 ${stressEvalRatePct.toFixed(2)}%): 연소득 미입력으로 보류`
-          : `③ 스트레스 DSR 3단계 한도 (연 가용 원리금 ${formatManwon(dsrRes.availAnnualManwon)} · 심사금리 ${stressEvalRatePct.toFixed(2)}% · ${termYears}년): ${formatManwon(dsrRes.maxLoanManwon)}`
+          : `③ 스트레스 DSR 3단계 한도 (연 가용 원리금 ${formatManwon(dsrRes.availAnnualManwon)} · 심사금리 ${stressEvalRatePct.toFixed(2)}%): ${formatManwon(dsrRes.maxLoanManwon)}`
       ];
       limitBottleneckNote = `위 3가지 금융규제 상한 중 최소값인 ${formatManwon(maxAllowedLoanManwon)} 적용`;
     }
@@ -785,7 +1801,6 @@
     const customCap = Math.max(0, Number(inputs.customLoanOverride) || 0);
     const actualLoanManwon = customCap > 0 ? Math.min(maxAllowedLoanManwon, customCap, P) : Math.min(maxAllowedLoanManwon, P);
 
-    // 월 이자 및 원금 상환액 정밀 계산 (원리금균등 vs 원금균등)
     const nMonths = Math.max(12, Math.round(termYears * 12));
     const monthlyRate = appliedRatePct > 0 ? appliedRatePct / 100 / 12 : 0;
     let firstMonthInterestManwon = 0;
@@ -798,14 +1813,12 @@
       if (inputs.repayMethod === 'EQUAL_PRINCIPAL') {
         firstMonthPrincipalManwon = actualLoanManwon / nMonths;
         firstMonthPaymentManwon = firstMonthPrincipalManwon + firstMonthInterestManwon;
-        // 5년(60개월) 평균 월 이자
         const balAfter60 = Math.max(0, actualLoanManwon - firstMonthPrincipalManwon * 59);
         avg5YrMonthlyInterestManwon = ((actualLoanManwon + balAfter60) / 2) * monthlyRate;
       } else {
         const factor = Math.pow(1 + monthlyRate, nMonths);
         firstMonthPaymentManwon = (actualLoanManwon * (monthlyRate * factor)) / (factor - 1);
         firstMonthPrincipalManwon = firstMonthPaymentManwon - firstMonthInterestManwon;
-        // 60개월 누적 이자 평균
         let bal = actualLoanManwon;
         let intSum = 0;
         const mCnt = Math.min(60, nMonths);
@@ -826,8 +1839,8 @@
     const requiredOwnCashManwon = Number((P - actualLoanManwon + taxes.totalAcqExtrasManwon).toFixed(1));
     const cashSurplusOrShortfallManwon = Number((ownCash - requiredOwnCashManwon).toFixed(1));
 
-    // 인천시 아이(i)+ 집드림 1.0 대출이자 지원 적격 판정 (은행 이자와 섞지 않고 별도 투명 안내)
     const incheonSubsidyEligible =
+      STATE.unlockedProfile.profileId === 'family1' &&
       inputs.regionKey === 'incheon' &&
       P <= 60000 &&
       m2 <= 85.0 &&
@@ -911,7 +1924,7 @@
   }
 
   /* ========================================================================
-     4. UI RENDERING FUNCTIONS
+     5. UI RENDERING FUNCTIONS
      ======================================================================== */
   function renderProfileGate() {
     const grid = $('profileGrid');
@@ -973,6 +1986,36 @@
     $('pinModalBackdrop').classList.add('hidden');
   }
 
+  function openChangePinModal() {
+    const p = STATE.unlockedProfile;
+    if (!p) return;
+    const isAdmin = Boolean(p.auditConfig && p.auditConfig.isAdmin);
+    const sel = $('changePinTargetSelect');
+    if (isAdmin) {
+      sel.innerHTML = `
+        <option value="owner">내 전용 (관리자 마스터 비밀번호)</option>
+        <option value="family1">가족 1 (인천 신생아·신혼부부 섹션)</option>
+        <option value="family2">가족 2 (경기 중년부부 섹션)</option>
+      `;
+      sel.value = 'owner';
+    } else {
+      const label = p.profileId === 'family1' ? '가족 1 섹션' : '가족 2 섹션';
+      sel.innerHTML = `<option value="${esc(p.profileId)}">${esc(label)}</option>`;
+      sel.value = p.profileId;
+    }
+    $('currentPinVerifyInput').value = '';
+    $('newPinInput').value = '';
+    $('newPinConfirmInput').value = '';
+    $('changePinMsgBox').style.color = '#f87171';
+    $('changePinMsgBox').textContent = '';
+    $('changePinModalBackdrop').classList.remove('hidden');
+    setTimeout(() => $('currentPinVerifyInput').focus(), 60);
+  }
+
+  function closeChangePinModal() {
+    $('changePinModalBackdrop').classList.add('hidden');
+  }
+
   function getActiveRankedRegions() {
     return STATE.regionOrder.filter((rk) => !STATE.disabledRegions.has(rk));
   }
@@ -983,10 +2026,9 @@
     return idx >= 0 ? idx + 1 : 99;
   }
 
-  function renderNoticeAndChecklist() {
+  function renderNoticeBoard() {
     const p = STATE.unlockedProfile;
-    const container = $('noticeCardsContainer');
-    container.innerHTML = (p.notices || [])
+    $('noticeCardsContainer').innerHTML = (p.notices || [])
       .map(
         (n) => `
       <article class="notice-card ${esc(n.tagType || 'info')}">
@@ -1002,33 +2044,6 @@
     `
       )
       .join('');
-
-    const chkWrap = $('requiredChecklistWrap');
-    const chkGrid = $('checklistGrid');
-    if (Array.isArray(p.requiredInfoChecklist) && p.requiredInfoChecklist.length > 0) {
-      chkWrap.classList.remove('hidden');
-      chkGrid.innerHTML = p.requiredInfoChecklist
-        .map((txt, idx) => {
-          const isDone = Boolean(STATE.checklistDone[idx]);
-          return `
-            <label class="check-item ${isDone ? 'done' : ''}">
-              <input type="checkbox" data-chkidx="${idx}" ${isDone ? 'checked' : ''} />
-              <span>${esc(txt)}</span>
-            </label>
-          `;
-        })
-        .join('');
-      chkGrid.querySelectorAll('input[type="checkbox"]').forEach((box) => {
-        box.addEventListener('change', () => {
-          const i = box.getAttribute('data-chkidx');
-          STATE.checklistDone[i] = box.checked;
-          box.closest('.check-item').classList.toggle('done', box.checked);
-          saveProfilePrefs();
-        });
-      });
-    } else {
-      chkWrap.classList.add('hidden');
-    }
   }
 
   function renderRegionRankEditor() {
@@ -1036,7 +2051,6 @@
     const regMap = new Map((p.dataset.regions || []).map((r) => [r.key, r]));
     const counts = (p.dataset.summary && p.dataset.summary.regionCounts) || {};
 
-    // Quick preset bar (for Family 2 dual presets!)
     const presetBar = $('quickPresetsBar');
     if (Array.isArray(p.regionPresetsQuick) && p.regionPresetsQuick.length > 0) {
       presetBar.classList.remove('hidden');
@@ -1081,8 +2095,8 @@
               <div class="rank-counts">실매물 ${rc.sales}건 · 청약 ${rc.subscriptions}건 · 임대 ${rc.rentals}건</div>
             </div>
             <div class="rank-btns">
-              <button type="button" class="rank-btn" data-act="up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="순위 올리기">▲</button>
-              <button type="button" class="rank-btn" data-act="down" data-idx="${idx}" ${idx === STATE.regionOrder.length - 1 ? 'disabled' : ''} title="순위 내리기">▼</button>
+              <button type="button" class="rank-btn" data-act="up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}>▲</button>
+              <button type="button" class="rank-btn" data-act="down" data-idx="${idx}" ${idx === STATE.regionOrder.length - 1 ? 'disabled' : ''}>▼</button>
               <button type="button" class="rank-btn" data-act="toggle" data-rk="${esc(rk)}">${isOff ? '켜기' : '끄기'}</button>
             </div>
           </div>
@@ -1117,6 +2131,14 @@
     });
   }
 
+  const BASE_MONTHLY_FIELDS = [
+    { key: 'mgmtFee', label: '③ 아파트 공용관리비 (경비·청소·승강기 등)', defaultVal: 20 },
+    { key: 'utilities', label: '④ 세대 전기 · 수도 · 도시가스/난방비', defaultVal: 14 },
+    { key: 'repairReserve', label: '⑤ 장기수선충당금 (소유자 부담분)', defaultVal: 3 },
+    { key: 'propertyTaxMonthly', label: '⑥ 보유세(재산세·도시지역분) 월 환산 예상액', defaultVal: 4.5 },
+    { key: 'internetParkingEtc', label: '⑦ 통신(인터넷/TV) · 추가주차 · 생활예비비', defaultVal: 6 }
+  ];
+
   function populateCalculatorDefaults() {
     const p = STATE.unlockedProfile;
     const d = p.calculatorDefaults || {};
@@ -1143,24 +2165,16 @@
     $('calcRepayMethod').value = d.repayMethod || 'ANNUITY';
     $('calcTaxMode').value = d.taxMode || 'BASIC_1HOME';
 
-    // Default checked state for Didimdol filter on Family 1
     $('onlyDidimdolCheck').checked = p.profileId === 'family1';
-    $('onlyAffordableCheck').checked = false;
+    $('onlyAffordableCheck').checked = p.profileId === 'family1' || p.profileId === 'family2';
 
     renderMonthlyExpenseInputs(d.monthlyItems || {});
   }
 
-  const BASE_MONTHLY_FIELDS = [
-    { key: 'mgmtFee', label: '③ 아파트 공용관리비 (경비·청소·승강기 등)', defaultVal: 20 },
-    { key: 'utilities', label: '④ 세대 전기 · 수도 · 도시가스/난방비', defaultVal: 14 },
-    { key: 'repairReserve', label: '⑤ 장기수선충당금 (소유자 부담분)', defaultVal: 3 },
-    { key: 'propertyTaxMonthly', label: '⑥ 보유세(재산세·도시지역분) 월 환산 예상액', defaultVal: 4.5 },
-    { key: 'internetParkingEtc', label: '⑦ 통신(인터넷/TV) · 추가주차 · 생활예비비', defaultVal: 6 }
-  ];
-
   function renderMonthlyExpenseInputs(defaultsObj) {
     const wrap = $('monthlyExpenseRows');
-    const fixedHtml = `
+    const fixedHtml =
+      `
       <div class="monthly-row" style="border-color:rgba(14,165,233,0.4);">
         <span><b>① 월 은행 대출 이자금</b> (1회차 기준 · 자동계산)</span>
         <input type="number" id="autoRowInterest" readonly tabindex="-1" style="background:#0f172a; color:#7dd3fc; font-weight:700;" />
@@ -1231,11 +2245,13 @@
     const inputs = readCurrentCalculatorInputs();
     const isDidimdol = inputs.loanProduct === 'NEWBORN_DIDIMDOL';
     $('didimdolPrefBox').classList.toggle('hidden', !isDidimdol);
-    $('manualRateGroup').classList.toggle('hidden', isDidimdol || inputs.loanProduct === 'NO_LOAN' || inputs.loanProduct === 'FAM2_KEEP_NO_LOAN');
+    $('manualRateGroup').classList.toggle(
+      'hidden',
+      isDidimdol || inputs.loanProduct === 'NO_LOAN' || inputs.loanProduct === 'FAM2_KEEP_NO_LOAN'
+    );
 
     const res = runFullZeroGuessCalculation(inputs);
 
-    // Populate auto interest & principal rows
     if ($('autoRowInterest')) $('autoRowInterest').value = res.firstMonthInterestManwon.toFixed(1);
     if ($('autoRowPrincipal')) $('autoRowPrincipal').value = res.firstMonthPrincipalManwon.toFixed(1);
 
@@ -1245,7 +2261,6 @@
       STATE.customExpenses.reduce((a, c) => a + (Number(c.val) || 0), 0);
     const totalMonthlyOutflow = Number((res.firstMonthPaymentManwon + nonLoanMonthlySum).toFixed(1));
 
-    // Verdict Banner
     const banner = $('calcVerdictBanner');
     let bannerHtml = '';
     if (res.cashSurplusOrShortfallManwon >= 0) {
@@ -1260,7 +2275,6 @@
     }
     banner.innerHTML = bannerHtml;
 
-    // Ratio Bar
     const total = Math.max(1, res.grandTotalNeededManwon);
     const loanPct = Number(((res.actualLoanManwon / total) * 100).toFixed(1));
     const coveredEquity = Math.min(res.ownCashManwon, res.requiredOwnCashManwon);
@@ -1271,9 +2285,9 @@
 
     $('resTotalCostText').textContent = formatManwon(res.grandTotalNeededManwon);
     $('resRatioBar').innerHTML = `
-      <div class="ratio-seg-equity" style="width:${equityPct}%;" title="내 자기자본 투입 ${equityPct}%"></div>
-      <div class="ratio-seg-loan" style="width:${loanPct}%;" title="대출 조달 ${loanPct}%"></div>
-      ${shortPct > 0 ? `<div class="ratio-seg-short" style="width:${shortPct}%;" title="부족 자금 ${shortPct}%"></div>` : ''}
+      <div class="ratio-seg-equity" style="width:${equityPct}%;"></div>
+      <div class="ratio-seg-loan" style="width:${loanPct}%;"></div>
+      ${shortPct > 0 ? `<div class="ratio-seg-short" style="width:${shortPct}%;"></div>` : ''}
     `;
     $('resRatioLegend').innerHTML = `
       <span>🟩 내 현금 투입: <b>${formatManwon(coveredEquity)} (${equityPct}%)</b></span>
@@ -1281,7 +2295,6 @@
       ${shortManwon > 0 ? `<span style="color:#fca5a5;">🟥 부족 현금: <b>${formatManwon(shortManwon)} (${shortPct}%)</b></span>` : ''}
     `;
 
-    // 4 KPI Cards
     $('resLoanAmount').textContent = `${formatManwon(res.actualLoanManwon)} (${priceLtvActual}%)`;
     $('resLoanSub').textContent = `법정 최대한도: ${formatManwon(res.maxAllowedLoanManwon)}`;
     $('resReqCash').textContent = formatManwon(res.requiredOwnCashManwon);
@@ -1295,24 +2308,22 @@
         : '무대출 · 이자 0원';
     $('resMonthlyPrincipalAndInt').textContent =
       res.actualLoanManwon > 0
-        ? `월 원리금 합계 ${res.firstMonthPaymentManwon.toFixed(1)}만 (첫달 원금 ${res.firstMonthPrincipalManwon.toFixed(1)}만 · 5년평균이자 ${res.avg5YrMonthlyInterestManwon.toFixed(1)}만)`
+        ? `월 원리금 ${res.firstMonthPaymentManwon.toFixed(1)}만 (원금 ${res.firstMonthPrincipalManwon.toFixed(1)}만 · 5년평균이자 ${res.avg5YrMonthlyInterestManwon.toFixed(1)}만)`
         : '원리금 상환 없음';
     $('resTotalMonthlyOutflow').textContent = `월 ${totalMonthlyOutflow.toFixed(1)}만 원`;
     $('resTotalMonthlyBreakdown').textContent = `원리금 ${res.firstMonthPaymentManwon.toFixed(1)}만 + 관리·공과·세금·기타 ${nonLoanMonthlySum.toFixed(1)}만`;
 
-    // Incheon 1.0 Interest Subsidy Box
     const incBox = $('incheonSubsidyNotice');
     if (res.incheonSubsidy.eligible) {
       incBox.classList.remove('hidden');
       incBox.innerHTML = `
         💡 <b>[인천시 아이(i)+ 집드림 '1.0 대출' 추가 이자지원 중복 가능 대상]</b><br/>
-        인천시 소재 · 6억 이하 · 전용 85㎡ 이하 · 부부소득 1.3억 이하(2025년 이후 출생 자녀) 충족 시, 위 은행 약정이자와 별도로 인천주거포털 공고 신청을 통해 대출잔액 3억 한도(${formatManwon(res.incheonSubsidy.coveredPrincipal)}) 기준 <b>연 0.4%~0.8%p(1자녀 기준 월 약 ${res.incheonSubsidy.estMonthlyMin}~${res.incheonSubsidy.estMonthlyMax}만 원, 최대 5년간)</b> 이자 환급 지원이 가능합니다. (※ 예산·공고 일정에 따르므로 위 기본 은행이자에서는 임의 차감하지 않고 정직하게 별도 표기했습니다.)
+        인천시 소재 · 6억 이하 · 전용 85㎡ 이하 · 부부소득 1.3억 이하(2025년 이후 출생 자녀) 충족 시, 위 은행 약정이자와 별도로 인천주거포털 공고 신청을 통해 대출잔액 3억 한도(${formatManwon(res.incheonSubsidy.coveredPrincipal)}) 기준 <b>1자녀 연 0.4%~0.8%p(월 약 ${res.incheonSubsidy.estMonthlyMin}~${res.incheonSubsidy.estMonthlyMax}만 원, 최대 5년간)</b> 이자 환급 지원이 가능합니다.
       `;
     } else {
       incBox.classList.add('hidden');
     }
 
-    // Subscription Stage Table (10% / 60% / 30%)
     const subBox = $('subscriptionScheduleBox');
     if (inputs.dealMode === 'SUBSCRIPTION') {
       subBox.classList.remove('hidden');
@@ -1338,7 +2349,6 @@
       subBox.classList.add('hidden');
     }
 
-    // Acquisition Breakdown Table
     $('acqBreakdownTbody').innerHTML = `
       <tr><td>주택 매매가(또는 분양가)</td><td><b>${formatManwon(res.priceManwon)}</b></td><td>전용 ${res.exclusiveM2}㎡ · ${esc(res.regionMeta.shortLabel)}</td></tr>
       <tr><td>취득세 + 지방교육세 + 농특세 (감면 반영 후)</td><td><b>${formatManwonDetailed(res.taxes.totalTaxManwon)}</b></td><td>산출취득세 ${res.taxes.rawAcqTaxManwon}만 - 감면 ${res.taxes.exemptionManwon}만 + 부가세 ${(res.taxes.localEduTaxManwon + res.taxes.ruralTaxManwon).toFixed(1)}만</td></tr>
@@ -1347,7 +2357,6 @@
       <tr><td>등기신청수수료 · 법무사 · 국민주택채권 할인 예비비</td><td><b>${formatManwonDetailed(res.taxes.regLegalReserveManwon)}</b></td><td>⚠️ 미확정 추정예비비 (당일 채권할인율·셀프등기 시 절감)</td></tr>
     `;
 
-    // 5 Click-to-Expand Zero-Guess Memos
     $('basisMemosContainer').innerHTML = `
       <details class="basis-memo">
         <summary>📌 [메모 1] 왜 대출금리가 연 ${res.appliedRatePct.toFixed(2)}%로 적용되었나요? (금리 근거 보기)</summary>
@@ -1355,7 +2364,7 @@
           <p><b>적용 결과:</b> <code>연 ${res.appliedRatePct.toFixed(2)}%</code> (월 이율 <code>${(res.appliedRatePct / 12).toFixed(4)}%</code>)</p>
           <ul>
             <li><b>금리 결정 근거:</b> ${esc(res.rateExplanation)}</li>
-            <li><b>거짓·추측 방지 원칙:</b> 신생아 특례 디딤돌은 국토교통부 주택도시기금(기금e든든) 공식 소득×만기 고시표와 체크하신 우대항목만 반영했으며, 시중은행 주담대는 은행·신용점수·코픽스(COFIX)/금융채 일자별로 다르므로 임의로 낮추지 않고 입력하신 약정금리를 그대로 사용했습니다.</li>
+            <li><b>거짓·추측 방지 원칙:</b> 신생아 특례 디딤돌은 국토교통부 주택도시기금 공식 소득×만기 고시표와 선택 우대항목만 반영했으며, 시중은행 주담대는 입력하신 약정금리를 그대로 사용했습니다.</li>
             <li><b>스트레스 금리 분리 원칙:</b> 스트레스 DSR 3단계 가산금리(<code>+3.00%p</code>)는 금융당국 규정상 <b>최대 대출한도를 줄이는 심사 수식에만</b> 사용되며, 매달 은행에 내는 실제 이자금에는 가산되지 않습니다.</li>
           </ul>
         </div>
@@ -1388,8 +2397,8 @@
         <div class="basis-body">
           <ul>
             <li><b>중개보수 근거:</b> ${esc(res.taxes.brokerDesc)}</li>
-            <li><b>전자수입인지세(확정 법정액):</b> 「인지세법」 제3조제1항제1호 부동산 소유권 이전 증서 기준 <code>${res.taxes.stampTaxManwon}만 원</code> (1억 초과~10억 이하 15만 원 고정. ※ 주담대 약정 금액이 5,000만 원 초과 시 대출 인지세 7만 원[은행 50%·본인 3.5만 원]이 추가될 수 있습니다.)</li>
-            <li><b>등기·채권 예비비(${res.taxes.regLegalReserveManwon}만 원 — 미확정 항목 고지):</b> 국민주택채권 매입액은 매매가가 아니라 아직 공개되지 않은 개별 호실의 <b>시가표준액(공시가격)</b>과 잔금 당일 채권할인율에 의해 결정되므로 추측하여 확정값처럼 적지 않고 보수적 예비비로 분리 표기했습니다.</li>
+            <li><b>전자수입인지세(확정 법정액):</b> 「인지세법」 제3조제1항제1호 기준 <code>${res.taxes.stampTaxManwon}만 원</code> (주담대 5천만 초과 시 대출 인지세 본인부담 3.5만 원 별도 가능)</li>
+            <li><b>등기·채권 예비비(${res.taxes.regLegalReserveManwon}만 원 — 미확정 항목 고지):</b> 개별 호실 공시가격 및 잔금일 국민주택채권 할인율에 따라 달라지므로 추정 확정치로 속이지 않고 보수적 예비비로 분리 표기했습니다.</li>
           </ul>
         </div>
       </details>
@@ -1399,14 +2408,13 @@
         <div class="basis-body">
           <ul>
             <li><b>첫 달 은행 이자 산식:</b> <code>대출원금 ${res.actualLoanManwon.toLocaleString()}만 원 × (연 ${res.appliedRatePct.toFixed(2)}% ÷ 12개월) = 월 ${res.firstMonthInterestManwon.toFixed(2)}만 원</code></li>
-            <li><b>상환방식(${inputs.repayMethod === 'EQUAL_PRINCIPAL' ? '원금균등분할' : '원리금균등분할'} · ${res.nMonths}개월):</b> 첫 달 원금 상환액 <code>${res.firstMonthPrincipalManwon.toFixed(2)}만 원</code> + 첫 달 이자 <code>${res.firstMonthInterestManwon.toFixed(2)}만 원</code> = 월 원리금 <code>${res.firstMonthPaymentManwon.toFixed(2)}만 원</code> (초기 5년 월평균 이자는 약 <code>${res.avg5YrMonthlyInterestManwon.toFixed(1)}만 원</code>)</li>
-            <li><b>비대출 월 주거·생활비 합산:</b> 직접 입력/수정하신 관리비·공과금·장기수선충당금·재산세 월할·기타 항목 합계 <code>${nonLoanMonthlySum.toFixed(1)}만 원</code>을 더하여 총 <code>월 ${totalMonthlyOutflow.toFixed(1)}만 원</code>이 산출되었습니다.</li>
+            <li><b>상환방식(${inputs.repayMethod === 'EQUAL_PRINCIPAL' ? '원금균등분할' : '원리금균등분할'} · ${res.nMonths}개월):</b> 첫 달 원금 <code>${res.firstMonthPrincipalManwon.toFixed(2)}만 원</code> + 첫 달 이자 <code>${res.firstMonthInterestManwon.toFixed(2)}만 원</code> = 월 원리금 <code>${res.firstMonthPaymentManwon.toFixed(2)}만 원</code> (초기 5년 월평균 이자 약 <code>${res.avg5YrMonthlyInterestManwon.toFixed(1)}만 원</code>)</li>
+            <li><b>비대출 월 주거·생활비 합산:</b> 입력하신 관리비·공과금·수선충당금·보유세·기타 합계 <code>${nonLoanMonthlySum.toFixed(1)}만 원</code>을 더하여 총 <code>월 ${totalMonthlyOutflow.toFixed(1)}만 원</code>이 산출되었습니다.</li>
           </ul>
         </div>
       </details>
     `;
 
-    // Also keep Sales Tab Regional Affordability Table synchronized with current calculator profile!
     renderSalesTab(inputs);
   }
 
@@ -1417,14 +2425,13 @@
     const activeRegs = getActiveRankedRegions();
     const allListings = p.dataset.saleListings || [];
 
-    // 1. Summary Banner & Regional Max Affordability Table
     const prodSelect = $('calcLoanProduct');
     const prodLabel = prodSelect.options[prodSelect.selectedIndex]
       ? prodSelect.options[prodSelect.selectedIndex].text
       : inputs.loanProduct;
 
     $('regionalAffordSummaryBanner').innerHTML = `
-      💰 <b>현재 적용 자금 기준:</b> 가용 자기자본 <b>${formatManwon(inputs.ownCashManwon)}</b> · 부부합산 연소득 <b>${inputs.annualIncomeManwon > 0 ? formatManwon(inputs.annualIncomeManwon) : '미입력(DSR 미반영)'}</b> · 대출방식 <b>[${esc(prodLabel)}]</b> 기준 희망지역별 매수 가능 상한액입니다.
+      💰 <b>현재 반영된 내 조건:</b> 순수 가용 자기자본 <b>${formatManwon(inputs.ownCashManwon)}</b> · 부부 연소득 <b>${inputs.annualIncomeManwon > 0 ? formatManwon(inputs.annualIncomeManwon) : '미확인(DSR 보류)'}</b> · 대출 시나리오 <b>[${esc(prodLabel)}]</b> 기준 지역별 매수 가능 상한액 및 검색 결과입니다.
     `;
 
     const maxByReg = new Map();
@@ -1442,24 +2449,26 @@
             <td><span class="rank-badge ${i < 3 ? 'top' + (i + 1) : ''}">${i + 1}순위</span></td>
             <td><b>${esc(meta.shortLabel)}</b> <span style="color:var(--text-muted); font-size:12px;">${esc(meta.label.replace(/^[^\(]+/, ''))}</span></td>
             <td>${meta.regulatedDefault ? '🟠 규제기준(시중 LTV 40%)' : '🟢 비규제(시중 LTV 70%)'}</td>
-            <td><b style="color:#38bdf8; font-size:14.5px;">${solved.maxPriceManwon > 0 ? '최대 ' + formatManwon(solved.maxPriceManwon) : '자본/요건 확인'}</b></td>
+            <td><b style="color:#38bdf8; font-size:14.5px;">${solved.maxPriceManwon > 0 ? '최대 ' + formatManwon(solved.maxPriceManwon) : '자본/대출조건 확인'}</b></td>
             <td>${solved.calc ? formatManwon(solved.calc.actualLoanManwon) : '-'}</td>
             <td>${solved.calc ? formatManwon(solved.calc.requiredOwnCashManwon) : '-'}</td>
-            <td>총 ${regSales.length}건 중 <b style="color:#34d399;">예산권 ${withinCnt}건</b></td>
+            <td>총 ${regSales.length}건 중 <b style="color:#34d399;">조건부합 ${withinCnt}건</b></td>
           </tr>
         `;
       })
       .join('');
     $('regionalAffordTbody').innerHTML = rowsHtml;
 
-    // 2. Region Filter Chips in Sales Tab
     const fltBar = $('salesFilterBar');
     fltBar.innerHTML =
       `<button type="button" class="chip-btn ${STATE.saleRegFilter === 'ALL' ? 'active' : ''}" data-reg="ALL">내 희망지역 전체(${activeRegs.length}개 권역)</button>` +
       activeRegs
         .map((rk, i) => {
           const meta = regMap.get(rk);
-          const cnt = allListings.filter((x) => x.regionKey === rk).length;
+          const cap = maxByReg.get(rk) || 0;
+          const cnt = $('onlyAffordableCheck').checked
+            ? allListings.filter((x) => x.regionKey === rk && x.priceManwon <= cap + 2000).length
+            : allListings.filter((x) => x.regionKey === rk).length;
           return `<button type="button" class="chip-btn ${STATE.saleRegFilter === rk ? 'active' : ''}" data-reg="${esc(rk)}">${i + 1}순위 ${esc(meta ? meta.shortLabel : rk)} (${cnt})</button>`;
         })
         .join('');
@@ -1471,12 +2480,11 @@
       });
     });
 
-    // 3. Filter & Sort Listings
     const onlyAfford = $('onlyAffordableCheck').checked;
     const onlyDidimdol = $('onlyDidimdolCheck').checked;
     const sortMode = $('saleSortSelect').value;
 
-    let filtered = allListings.filter((item) => {
+    const filtered = allListings.filter((item) => {
       if (!activeRegs.includes(item.regionKey)) return false;
       if (STATE.saleRegFilter !== 'ALL' && item.regionKey !== STATE.saleRegFilter) return false;
       if (onlyDidimdol && !item.newbornDidimdolEligible) return false;
@@ -1500,7 +2508,7 @@
 
     const grid = $('salesCardsGrid');
     if (filtered.length === 0) {
-      grid.innerHTML = `<div class="section-box" style="grid-column:1/-1; text-align:center; color:var(--text-muted);">현재 필터 조건에 맞는 매물이 없습니다. [내 예산 이내 매물만 보기] 체크를 해제하거나 정밀 계산기에서 자기자본·대출 조건을 조정해 보세요.</div>`;
+      grid.innerHTML = `<div class="section-box" style="grid-column:1/-1; text-align:center; color:var(--text-muted);">현재 설정하신 자금·대출 조건 이내의 물건지가 없습니다. 상단 조건창에서 처분계획/자기자본을 조정하거나 [내 현재 조건 이내 매물만 검색] 체크를 해제해 전체 시세를 확인해 보세요.</div>`;
       return;
     }
 
@@ -1520,9 +2528,9 @@
         const diff = sim.cashSurplusOrShortfallManwon;
         const affordTag =
           diff >= 0
-            ? `<span class="tag-pill primary">🟢 내 자금 매수가능 (여유 ${formatManwon(diff)})</span>`
+            ? `<span class="tag-pill primary">🟢 내 조건 매수가능 (여유 ${formatManwon(diff)})</span>`
             : diff >= -2000
-            ? `<span class="tag-pill info">🟡 네고·조율 사정권 (부족 ${formatManwon(Math.abs(diff))})</span>`
+            ? `<span class="tag-pill info">🟡 조율 사정권 (부족 ${formatManwon(Math.abs(diff))})</span>`
             : `<span class="tag-pill urgent">⚪ 추가자본 ${formatManwon(Math.abs(diff))} 필요</span>`;
 
         return `
@@ -1538,16 +2546,25 @@
               ${affordTag}
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:5px;">
-              ${item.newbornDidimdolEligible ? '<span class="tag-pill info">👶 신생아특례 디딤돌 적격(9억·85㎡↓)</span>' : ''}
-              ${item.incheon1PctEligible ? '<span class="tag-pill primary">💎 인천 1.0 이자지원 중복대상(6억↓)</span>' : ''}
+              ${item.newbornDidimdolEligible && p.profileId === 'family1' ? '<span class="tag-pill info">👶 신생아특례 디딤돌 적격(9억·85㎡↓)</span>' : ''}
+              ${item.incheon1PctEligible && p.profileId === 'family1' ? '<span class="tag-pill primary">💎 인천 1.0 이자지원 중복대상(6억↓)</span>' : ''}
             </div>
             <div class="elig-box">
-              <div><b>대출 예상:</b> ${formatManwon(sim.actualLoanManwon)} (연 ${sim.appliedRatePct.toFixed(2)}%)</div>
+              <div><b>적용 대출금:</b> ${formatManwon(sim.actualLoanManwon)} (연 ${sim.appliedRatePct.toFixed(2)}%)</div>
               <div><b>취득세·복비 포함 실필요현금:</b> <b>${formatManwon(sim.requiredOwnCashManwon)}</b></div>
               <div><b>월 원리금(첫 달):</b> ${sim.firstMonthPaymentManwon.toFixed(1)}만 원 (이자 ${sim.firstMonthInterestManwon.toFixed(1)}만)</div>
             </div>
+            <details class="basis-memo" style="margin-top:2px;">
+              <summary>📖 이 매물 대출·취득세 판정 근거 펼치기</summary>
+              <div class="basis-body" style="font-size:12px;">
+                <ul>
+                  <li><b>대출한도 산식:</b> ${esc(sim.limitBottleneckNote)}</li>
+                  <li><b>취득세 근거:</b> ${esc(sim.taxes.formulaDesc)} (${esc(sim.taxes.exemptionNote)}) → 총 세액 ${sim.taxes.totalTaxManwon}만 원</li>
+                </ul>
+              </div>
+            </details>
             <div class="card-actions">
-              <button type="button" class="btn btn-accent btn-sm" data-loadcalc="${esc(item.id)}">🧮 이 매물로 계산기·근거 열기</button>
+              <button type="button" class="btn btn-accent btn-sm" data-loadcalc="${esc(item.id)}">🧮 계산기에서 월비용까지 정밀계산</button>
               <a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">실매물 원문 ↗</a>
             </div>
           </article>
@@ -1573,50 +2590,45 @@
 
   function renderSubscriptionsTab() {
     const p = STATE.unlockedProfile;
-    const pid = p.profileId;
     const subs = (p.dataset.subscriptions || []).slice();
 
-    const filtered = subs.filter((s) => {
-      const profInfo = pid === 'family1' ? s.family1 : pid === 'family2' ? s.family2 : s.owner;
-      if (STATE.subFilter === 'ELIGIBLE') {
-        if (pid === 'family2') return s.family2 && (s.family2.status === 'ELIGIBLE_NOW' || s.family2.status === 'CONDITIONAL_LOTTERY');
-        if (pid === 'family1') return s.family1 && s.family1.status !== 'RESTRICTED_CITY';
-        return true;
-      }
-      if (STATE.subFilter === 'ARBITRARY') return Boolean(s.tags && s.tags.isArbitrary);
-      if (STATE.subFilter === 'MAIN_LOTTERY') return Boolean(s.tags && (s.tags.isPublicSale || s.tags.isPrivateMain));
-      if (STATE.subFilter === 'POST_JUPJUP') return Boolean(s.tags && (s.tags.isPostUnranked || s.tags.isCancelResupply));
-      return Boolean(profInfo);
+    const evaluatedList = subs.map((s) => ({
+      raw: s,
+      ev: evaluateNoticeForCurrentEditedState(s)
+    }));
+
+    const filtered = evaluatedList.filter(({ raw, ev }) => {
+      if (STATE.subFilter === 'ELIGIBLE') return ev.eligible;
+      if (STATE.subFilter === 'ARBITRARY') return Boolean(raw.tags && raw.tags.isArbitrary);
+      if (STATE.subFilter === 'MAIN_LOTTERY') return Boolean(raw.tags && (raw.tags.isPublicSale || raw.tags.isPrivateMain));
+      if (STATE.subFilter === 'POST_JUPJUP') return Boolean(raw.tags && (raw.tags.isPostUnranked || raw.tags.isCancelResupply));
+      return true;
     });
 
     filtered.sort((a, b) => {
-      const ra = getRegionRankNumber(a.regionKey);
-      const rb = getRegionRankNumber(b.regionKey);
+      if (a.ev.eligible !== b.ev.eligible) return a.ev.eligible ? -1 : 1;
+      const ra = getRegionRankNumber(a.raw.regionKey);
+      const rb = getRegionRankNumber(b.raw.regionKey);
       if (ra !== rb) return ra - rb;
-      return String(b.postedDate || '').localeCompare(String(a.postedDate || ''));
+      return String(b.raw.postedDate || '').localeCompare(String(a.raw.postedDate || ''));
     });
 
-    $('cntSubsTab').textContent = String(subs.length);
+    const eligCount = evaluatedList.filter((x) => x.ev.eligible).length;
+    $('cntSubsTab').textContent = `${eligCount}/${subs.length}`;
 
     const grid = $('subsCardsGrid');
     if (filtered.length === 0) {
-      grid.innerHTML = `<div class="section-box" style="grid-column:1/-1; text-align:center; color:var(--text-muted);">해당 필터에 해당하는 청약 공고가 없습니다.</div>`;
+      grid.innerHTML = `<div class="section-box" style="grid-column:1/-1; text-align:center; color:var(--text-muted);">현재 필터/입력 조건에 해당하는 청약 공고가 없습니다.</div>`;
       return;
     }
 
     grid.innerHTML = filtered
-      .map((s) => {
+      .map(({ raw: s, ev }) => {
         const rank = getRegionRankNumber(s.regionKey);
         const rankTag =
           rank < 99
-            ? `<span class="rank-badge ${rank <= 3 ? 'top' + rank : ''}">내 ${rank}순위 권역 (${esc(s.region)})</span>`
+            ? `<span class="rank-badge ${rank <= 3 ? 'top' + rank : ''}">내 ${rank}순위 (${esc(s.region)})</span>`
             : `<span class="rank-badge">기타 수도권 (${esc(s.region)})</span>`;
-        const pInfo =
-          pid === 'family1'
-            ? s.family1
-            : pid === 'family2'
-            ? s.family2
-            : { badge: s.owner && s.owner.badge, detail: '2027-01-15 화성 동탄 단독세대주 전입 기준 판독' };
 
         return `
           <article class="item-card">
@@ -1630,9 +2642,13 @@
               📅 공고일: <b>${esc(s.postedDate)}</b> · 청약접수: <b>${esc(s.applyPeriod)}</b>
             </div>
             <div class="elig-box">
-              <div class="elig-badge">${esc(pInfo ? pInfo.badge : '')}</div>
-              <div class="elig-detail">${esc(pInfo ? pInfo.detail : '')}</div>
+              <div class="elig-badge">${esc(ev.badge)}</div>
+              <div class="elig-detail">${esc(ev.detail)}</div>
             </div>
+            <details class="basis-memo" style="margin-top:2px;">
+              <summary>📖 판정 법령 근거 및 대출 연계 주의점 보기</summary>
+              <div class="basis-body" style="font-size:12px;">${esc(ev.basis)}</div>
+            </details>
             <div class="card-actions">
               <a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">청약홈/LH 공고문 확인 ↗</a>
             </div>
@@ -1675,7 +2691,7 @@
 
         const noteText =
           p.profileId === 'family2'
-            ? '⚠️ 참고: 공공임대(행복·매입·국민임대)는 세대원 전원 무주택 요건이 필수이므로 현재 지분·빌라 보유 상태에서는 지원 대상이 아닙니다.'
+            ? '⚠️ 공공임대(행복·매입·국민임대)는 세대원 전원 무주택 요건이 필수이므로 현재 지분·빌라 보유 시 대상 외입니다. (근거: 공공주택 특별법 시행규칙)'
             : r.fam1Note;
 
         return `
@@ -1721,9 +2737,10 @@
     renderCalculatorResults();
   }
 
-  function enterUnlockedWorkspace(profileData, roleTag, visitorLabel) {
+  function enterUnlockedWorkspace(profileData, roleTag, visitorLabel, rawPinUsed) {
     STATE.unlockedProfile = profileData;
     STATE.unlockedRole = roleTag;
+    STATE.lastEnteredPin = rawPinUsed || '';
     STATE.visitorLabel = visitorLabel;
 
     loadProfilePrefs(profileData);
@@ -1741,33 +2758,38 @@
     closePinModal();
     $('workspaceScreen').classList.remove('hidden');
 
-    renderNoticeAndChecklist();
+    renderNoticeBoard();
     populateCalculatorDefaults();
+    renderLiveConditionEditor();
     refreshAllViews();
     switchTab('tab-sales');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    // Dispatch encrypted login audit log asynchronously
     dispatchLoginAuditBeacon(profileData, roleTag, visitorLabel);
   }
 
   function lockAndReturnToGate() {
     STATE.unlockedProfile = null;
     STATE.unlockedRole = null;
+    STATE.lastEnteredPin = '';
     STATE.decryptedAuditLogs = [];
     $('workspaceScreen').classList.add('hidden');
     $('gateScreen').classList.remove('hidden');
   }
 
   /* ========================================================================
-     5. EVENT WIRING & INITIALIZATION
+     6. EVENT WIRING & INITIALIZATION
      ======================================================================== */
+  async function reloadVaultsJson() {
+    const res = await fetch('./vaults.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error(`볼트 파일 로드 실패 (HTTP ${res.status})`);
+    STATE.vaultsDoc = await res.json();
+    renderProfileGate();
+  }
+
   async function initPortal() {
     try {
-      const res = await fetch('./vaults.json', { cache: 'no-store' });
-      if (!res.ok) throw new Error(`볼트 파일 로드 실패 (HTTP ${res.status})`);
-      STATE.vaultsDoc = await res.json();
-      renderProfileGate();
+      await reloadVaultsJson();
     } catch (e) {
       $('vaultBuildMeta').textContent = `오류: ${e.message}`;
     }
@@ -1794,7 +2816,8 @@
       }
 
       const meta = STATE.selectedProfileMeta;
-      if (!meta || !STATE.vaultsDoc || !STATE.vaultsDoc.vaults[meta.id]) return;
+      const effVault = meta && getEffectiveVaultObject(meta.id);
+      if (!meta || !effVault) return;
 
       const pin = $('profilePinInput').value.trim();
       const nick = $('visitorLabelInput').value.trim();
@@ -1806,7 +2829,7 @@
       $('pinErrorBox').textContent = '';
 
       try {
-        const res = await tryUnlockVaultWithPin(STATE.vaultsDoc.vaults[meta.id], pin);
+        const res = await tryUnlockVaultWithPin(effVault, pin);
         if (!res.ok) {
           STATE.failedPinCount += 1;
           if (STATE.failedPinCount >= 5) {
@@ -1824,13 +2847,209 @@
             localStorage.setItem(`re_family_nick_${meta.id}`, nick);
           } catch (err) {}
         }
-        enterUnlockedWorkspace(res.profileData, res.role, nick);
+        enterUnlockedWorkspace(res.profileData, res.role, nick, pin);
       } catch (err) {
         $('pinErrorBox').textContent = err.message || '복호화 중 오류가 발생했습니다.';
       } finally {
         btn.disabled = false;
         btn.textContent = '🔓 암호화 해제 및 입장하기';
       }
+    });
+
+    // In-page Password Change Modal Events
+    $('openChangePinBtn').addEventListener('click', openChangePinModal);
+    $('closeChangePinBtn').addEventListener('click', closeChangePinModal);
+    $('changePinModalBackdrop').addEventListener('click', (e) => {
+      if (e.target === $('changePinModalBackdrop')) closeChangePinModal();
+    });
+
+    $('changePinForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const targetProfileId = $('changePinTargetSelect').value;
+      const currentPin = $('currentPinVerifyInput').value.trim();
+      const newPin = $('newPinInput').value.trim();
+      const confirmPin = $('newPinConfirmInput').value.trim();
+      const msgBox = $('changePinMsgBox');
+
+      msgBox.style.color = '#f87171';
+      if (newPin.length < 4 || newPin.length > 32) {
+        msgBox.textContent = '새 비밀번호는 4자 이상 32자 이하로 입력해 주세요.';
+        return;
+      }
+      if (newPin !== confirmPin) {
+        msgBox.textContent = '새 비밀번호와 확인 입력값이 일치하지 않습니다.';
+        return;
+      }
+
+      const btn = $('changePinSubmitBtn');
+      btn.disabled = true;
+      btn.textContent = '🔐 암호화 볼트 재래핑 중...';
+
+      try {
+        let serverChanged = false;
+        const changeUrl = resolveServerApiUrl('/api/family/change-pin');
+        if (changeUrl) {
+          try {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 4000);
+            const r = await fetch(changeUrl, {
+              method: 'POST',
+              mode: 'cors',
+              signal: ctrl.signal,
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ targetProfileId, currentPin, newPin })
+            });
+            clearTimeout(tid);
+            const j = await r.json();
+            if (!r.ok) {
+              msgBox.textContent = j.error || '현재 비밀번호가 일치하지 않습니다.';
+              return;
+            }
+            serverChanged = true;
+            try {
+              localStorage.removeItem(`re_family_vault_override_v1_${targetProfileId}`);
+            } catch (err) {}
+            await reloadVaultsJson();
+          } catch (netErr) {
+            // Live server unreachable (PC is OFF) -> fallback to cryptographic offline change below
+          }
+        }
+
+        if (!serverChanged) {
+          // Verify currentPin cryptographically against target vault in WebCrypto
+          const targetVault = getEffectiveVaultObject(targetProfileId);
+          const check = await tryUnlockVaultWithPin(targetVault, currentPin);
+          if (!check.ok) {
+            msgBox.textContent = '현재 비밀번호가 일치하지 않습니다.';
+            return;
+          }
+          const newVault = await browserReencryptVaultWithNewPin(check.profileData, newPin, check.role);
+          localStorage.setItem(
+            `re_family_vault_override_v1_${targetProfileId}`,
+            JSON.stringify({ overriddenAt: new Date().toISOString(), vault: newVault })
+          );
+
+          // Queue RSA-2048 encrypted sync request for when PC turns back on + notify Owner via NTFY
+          const ac = STATE.unlockedProfile && STATE.unlockedProfile.auditConfig;
+          if (ac && ac.rsaPublicKeySpkiB64 && ac.auditTopic) {
+            const syncEnv = await encryptAuditRecordRsaHybrid(
+              {
+                kind: 'PIN_CHANGE_SYNC',
+                eventId: `pinsync-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                requestedAt: new Date().toISOString(),
+                targetProfileId,
+                currentPin,
+                newPin
+              },
+              ac.rsaPublicKeySpkiB64
+            );
+            fetch(`https://ntfy.sh/${encodeURIComponent(ac.auditTopic)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json; charset=utf-8', Cache: 'yes' },
+              body: JSON.stringify(syncEnv)
+            }).catch(() => {});
+          }
+          if (ac && ac.ownerAlertTopic) {
+            fetch('https://ntfy.sh/', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json; charset=utf-8' },
+              body: JSON.stringify({
+                topic: ac.ownerAlertTopic,
+                title: `🔐 [PC꺼짐 중 비밀번호 변경] ${targetProfileId} 섹션`,
+                message: '현재 기기에 즉시 암호화 반영되었으며, PC 서버 기동 시 자동 동기화됩니다.',
+                priority: 4,
+                tags: ['lock']
+              })
+            }).catch(() => {});
+          }
+        }
+
+        if (targetProfileId === STATE.unlockedProfile.profileId) {
+          STATE.lastEnteredPin = newPin;
+        }
+        msgBox.style.color = '#34d399';
+        msgBox.textContent = serverChanged
+          ? '✅ 새 비밀번호로 서버 볼트(vaults.json) 재암호화가 완료되었습니다!'
+          : '✅ 새 비밀번호로 암호화 적용 및 서버 동기화 예약이 완료되었습니다!';
+        setTimeout(closeChangePinModal, 1300);
+      } catch (err) {
+        msgBox.textContent = err.message || '비밀번호 변경 중 오류가 발생했습니다.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔐 새 비밀번호로 암호화 저장하기';
+      }
+    });
+
+    // Admin Private NTFY Config Save & Test Button
+    $('saveAdminNtfyBtn').addEventListener('click', async () => {
+      const p = STATE.unlockedProfile;
+      if (!p || !p.auditConfig || !p.auditConfig.isAdmin) return;
+      const topic = $('adminNtfyTopicInput').value.trim();
+      const enabled = $('adminNtfyEnableCheck').checked;
+      const msg = $('adminNtfyStatusMsg');
+      if (!/^[A-Za-z0-9_-]{6,64}$/.test(topic)) {
+        msg.style.color = '#f87171';
+        msg.textContent = '토픽명은 영문·숫자·하이픈 6~64자로 입력해 주세요.';
+        return;
+      }
+      msg.style.color = '#7dd3fc';
+      msg.textContent = '전송 중...';
+
+      const apiUrl = resolveServerApiUrl('/api/family/admin-ntfy');
+      let doneOnServer = false;
+      if (apiUrl && STATE.lastEnteredPin) {
+        try {
+          const r = await fetch(apiUrl, {
+            method: 'POST',
+            mode: 'cors',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              adminPin: STATE.lastEnteredPin,
+              ntfyTopic: topic,
+              enabled,
+              sendTest: true
+            })
+          });
+          if (r.ok) {
+            doneOnServer = true;
+            p.auditConfig.ownerPrivateNtfyTopic = topic;
+            p.auditConfig.ownerAlertTopic = enabled ? topic : '';
+            msg.style.color = '#34d399';
+            msg.textContent = '✅ 서버 저장 및 내 스마트폰 NTFY 테스트 푸시 발송 완료!';
+          }
+        } catch (e) {}
+      }
+
+      if (!doneOnServer) {
+        try {
+          await fetch('https://ntfy.sh/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({
+              topic,
+              title: '🔔 [나만 보는 NTFY 알림 테스트] 가족 포털 연결 확인!',
+              message: '클라우드 고정링크(PC OFF 상태)에서도 가족 로그인 시 이 채널로만 즉시 푸시가 도착합니다.',
+              priority: 4,
+              tags: ['white_check_mark', 'bell']
+            })
+          });
+          p.auditConfig.ownerAlertTopic = enabled ? topic : '';
+          msg.style.color = '#34d399';
+          msg.textContent = '✅ 내 스마트폰 NTFY 테스트 푸시 발송 완료!';
+        } catch (e) {
+          msg.style.color = '#f87171';
+          msg.textContent = 'NTFY 발송 실패: 네트워크를 확인해 주세요.';
+        }
+      }
+    });
+
+    $('resetMyConditionsBtn').addEventListener('click', () => {
+      if (!STATE.unlockedProfile) return;
+      STATE.condState = getDefaultConditionsForProfile(STATE.unlockedProfile.profileId);
+      STATE.activeScenarioId = '';
+      saveProfilePrefs();
+      renderLiveConditionEditor();
+      refreshAllViews();
     });
 
     $('switchProfileBtn').addEventListener('click', lockAndReturnToGate);
@@ -1852,18 +3071,18 @@
       STATE.regionOrder = (STATE.unlockedProfile.defaultRegionOrder || []).slice();
       STATE.disabledRegions.clear();
       if (typeof STATE.unlockedProfile.enabledRegionCountDefault === 'number') {
-        STATE.regionOrder.slice(STATE.unlockedProfile.enabledRegionCountDefault).forEach((k) => STATE.disabledRegions.add(k));
+        STATE.regionOrder
+          .slice(STATE.unlockedProfile.enabledRegionCountDefault)
+          .forEach((k) => STATE.disabledRegions.add(k));
       }
       saveProfilePrefs();
       refreshAllViews();
     });
 
-    // Main Tabs
     document.querySelectorAll('#mainTabsNav .tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
     });
 
-    // Sub filters
     document.querySelectorAll('#subsFilterBar .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         STATE.subFilter = btn.getAttribute('data-subflt');
@@ -1872,7 +3091,6 @@
       });
     });
 
-    // Rental filters
     document.querySelectorAll('#rentalsFilterBar .chip-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         STATE.rentFilter = btn.getAttribute('data-rentflt');
@@ -1881,12 +3099,10 @@
       });
     });
 
-    // Sales filters
     $('onlyAffordableCheck').addEventListener('change', () => renderSalesTab());
     $('onlyDidimdolCheck').addEventListener('change', () => renderSalesTab());
     $('saleSortSelect').addEventListener('change', () => renderSalesTab());
 
-    // Calculator live input listeners
     [
       'calcDealMode',
       'calcRegionKey',
@@ -1925,7 +3141,6 @@
       renderCalculatorResults();
     });
 
-    // Admin Audit Log actions
     $('refreshAuditLogsBtn').addEventListener('click', loadAndDecryptAdminAuditLogs);
     $('exportAuditCsvBtn').addEventListener('click', () => {
       const rows = [
@@ -1943,7 +3158,8 @@
           lg.hostMode
         ]);
       }
-      const csv = '\uFEFF' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const csv =
+        '\uFEFF' + rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
