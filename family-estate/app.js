@@ -1614,16 +1614,16 @@
         brokerBaseManwon = Math.min(80, (P * 0.5) / 100);
       } else if (P < 90000) {
         brokerRatePct = 0.4;
-        brokerBaseManwon = (P * 0.4) / 100);
+        brokerBaseManwon = (P * 0.4) / 100;
       } else if (P < 120000) {
         brokerRatePct = 0.5;
-        brokerBaseManwon = (P * 0.5) / 100);
+        brokerBaseManwon = (P * 0.5) / 100;
       } else if (P < 150000) {
         brokerRatePct = 0.6;
-        brokerBaseManwon = (P * 0.6) / 100);
+        brokerBaseManwon = (P * 0.6) / 100;
       } else {
         brokerRatePct = 0.7;
-        brokerBaseManwon = (P * 0.7) / 100);
+        brokerBaseManwon = (P * 0.7) / 100;
       }
       brokerVatManwon = brokerBaseManwon * 0.1;
       brokerDesc = `공인중개사법 시행규칙 상한요율 ${brokerRatePct}% 적용: 상한 보수 ${brokerBaseManwon.toFixed(1)}만 원 + 일반과세 부가가치세(10%) ${brokerVatManwon.toFixed(1)}만 원 (간이과세 중개소 이용 시 부가세 감액 가능 · 상한 이내 협의 가능)`;

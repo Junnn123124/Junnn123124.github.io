@@ -13,7 +13,28 @@
   <!-- 1. NETFLIX-STYLE 3-PROFILE LANDING GATE -->
   <main id="gateScreen" class="gate-screen">
     <h1 class="gate-title" style="margin-bottom:32px;">누가 이용하시나요?</h1>
-    <div id="profileGrid" class="profile-grid" aria-label="프로필 선택"></div>
+    <div id="profileGrid" class="profile-grid" aria-label="프로필 선택">
+      <div class="profile-card" tabindex="0" role="button" data-pid="owner" style="--card-accent: #e50914;">
+        <div class="profile-avatar" style="--card-accent: #e50914;">MY</div>
+        <div class="profile-name">내 전용</div>
+        <div class="profile-desc">개인 맞춤 청약 · 매물 워크스페이스</div>
+        <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
+      </div>
+      <div class="profile-card" tabindex="0" role="button" data-pid="family1" style="--card-accent: #0ea5e9;">
+        <div class="profile-avatar" style="--card-accent: #0ea5e9;">F1</div>
+        <div class="profile-name">가족 1</div>
+        <span class="profile-tag">인천 신생아 · 신혼부부 특례</span>
+        <div class="profile-desc">신생아 특공·추첨·줍줍·임대 &amp; 디딤돌 매매 통합 분석</div>
+        <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
+      </div>
+      <div class="profile-card" tabindex="0" role="button" data-pid="family2" style="--card-accent: #10b981;">
+        <div class="profile-avatar" style="--card-accent: #10b981;">F2</div>
+        <div class="profile-name">가족 2</div>
+        <span class="profile-tag">경기 중년부부 실거주 · 매매</span>
+        <div class="profile-desc">실거주 갈아타기 매매 · 무통장 추첨/줍줍 · 세금/대출 분석</div>
+        <div class="profile-lock-pill">🔒 간단 비밀번호 입력</div>
+      </div>
+    </div>
   </main>
 
   <!-- 2A. PROFILE PIN UNLOCK MODAL -->
