@@ -6,7 +6,6 @@
     selectedProfileMeta: null,
     unlockedProfile: null,
     unlockedRole: null,
-    lastEnteredPin: '',
     visitorLabel: '',
     regionOrder: [],
     disabledRegions: new Set(),
@@ -58,6 +57,40 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function safeHttpUrl(rawUrl) {
+    const s = String(rawUrl ?? '').trim();
+    if (!s) return '#';
+    try {
+      const u = new URL(s, window.location.origin);
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        return u.href;
+      }
+    } catch (e) {}
+    return '#';
+  }
+
+  const PIN_GUARD_STORAGE_KEY = 're_family_pin_guard_v1';
+  function readPersistentPinGuard() {
+    try {
+      const raw = localStorage.getItem(PIN_GUARD_STORAGE_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          failedCount: Math.max(0, Number(p.failedCount) || 0),
+          streakLevel: Math.max(0, Number(p.streakLevel) || 0),
+          lockedUntilMs: Math.max(0, Number(p.lockedUntilMs) || 0)
+        };
+      }
+    } catch (e) {}
+    return { failedCount: 0, streakLevel: 0, lockedUntilMs: 0 };
+  }
+
+  function writePersistentPinGuard(guardObj) {
+    try {
+      localStorage.setItem(PIN_GUARD_STORAGE_KEY, JSON.stringify(guardObj));
+    } catch (e) {}
   }
 
   function b64ToBytes(b64) {
@@ -192,8 +225,15 @@
         if (Array.isArray(parsed.disabledRegions)) {
           disabled = new Set(parsed.disabledRegions.filter((k) => allRegKeys.includes(k)));
         }
-        if (parsed.condState && typeof parsed.condState === 'object') {
-          condState = Object.assign({}, condState, parsed.condState);
+        if (parsed.condState && typeof parsed.condState === 'object' && !Array.isArray(parsed.condState)) {
+          for (const allowedKey of Object.keys(condState)) {
+            if (Object.prototype.hasOwnProperty.call(parsed.condState, allowedKey)) {
+              const incoming = parsed.condState[allowedKey];
+              if (typeof incoming === 'number' || typeof incoming === 'string' || typeof incoming === 'boolean') {
+                condState[allowedKey] = incoming;
+              }
+            }
+          }
         }
         if (Array.isArray(parsed.customExpenses)) {
           customExpenses = parsed.customExpenses.slice(0, 12);
@@ -298,7 +338,7 @@
     const wrapIv = window.crypto.getRandomValues(new Uint8Array(12));
     const baseKey = await window.crypto.subtle.importKey('raw', enc.encode(newPin), 'PBKDF2', false, ['deriveKey']);
     const kek = await window.crypto.subtle.deriveKey(
-      { name: 'PBKDF2', salt, iterations: 210000, hash: 'SHA-256' },
+      { name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' },
       baseKey,
       { name: 'AES-GCM', length: 256 },
       false,
@@ -311,13 +351,13 @@
     const wrapped = await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv: wrapIv }, kek, slotPlain);
 
     return {
-      alg: 'PBKDF2-SHA256-210000+AES-256-GCM',
+      alg: 'PBKDF2-SHA256-600000+AES-256-GCM',
       keySlots: [
         {
           saltB64: bytesToB64(salt),
           ivB64: bytesToB64(wrapIv),
           wrappedB64: bytesToB64(new Uint8Array(wrapped)),
-          iterations: 210000
+          iterations: 600000
         }
       ],
       payloadIvB64: bytesToB64(payloadIv),
@@ -436,6 +476,7 @@
       eventId: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       loginAt: new Date().toISOString(),
       profileId: profile.profileId,
+      auditGrant: ac.auditGrant || '',
       profileName:
         profile.profileId === 'family1'
           ? 'jjs (인천 신생아·신혼)'
@@ -482,16 +523,17 @@
       } catch (e) {}
     }
 
-    // If PC is OFF (live server unreachable), push directly to Owner's private NTFY channel so ONLY Owner sees it immediately!
-    if (!serverRelayedNtfy && ac.ownerAlertTopic) {
+    // Only Admin vault carries ownerAlertTopic; family1/family2 vaults never expose owner's private NTFY topic!
+    let pushedOwnerDirect = false;
+    if (!serverRelayedNtfy && ac.isAdmin && ac.ownerAlertTopic) {
       try {
         const kstStr = new Date(baseEvent.loginAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
-        await fetch('https://ntfy.sh/', {
+        const nr = await fetch('https://ntfy.sh/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json; charset=utf-8' },
           body: JSON.stringify({
             topic: ac.ownerAlertTopic,
-            title: `🔑 [가족포털 로그인 · PC꺼짐모드] ${baseEvent.profileName}`,
+            title: `🔑 [관리자 로그인 · PC꺼짐모드] ${baseEvent.profileName}`,
             message: [
               `• 접속자: ${baseEvent.visitorName} (${baseEvent.authRole})`,
               `• 접속시각: ${kstStr}`,
@@ -502,14 +544,15 @@
             tags: ['key', 'house']
           })
         });
+        pushedOwnerDirect = nr.ok;
       } catch (e) {}
     }
 
-    // Always write RSA-OAEP-2048 encrypted audit record to 24/7 Cloud Audit Queue
+    // Always write RSA-OAEP-2048 encrypted audit record to 24/7 Cloud Audit Queue (unreadable without RSA-2048 private key)
     if (ac.auditTopic) {
       try {
         const cloudEnv = await encryptAuditRecordRsaHybrid(
-          Object.assign({}, baseEvent, { pushedDirectNtfy: true }),
+          Object.assign({}, baseEvent, { pushedDirectNtfy: Boolean(serverRelayedNtfy || pushedOwnerDirect) }),
           ac.rsaPublicKeySpkiB64
         );
         fetch(`https://ntfy.sh/${encodeURIComponent(ac.auditTopic)}`, {
@@ -3052,8 +3095,9 @@
     $('fcRentalFields').classList.toggle('hidden', !isRental);
 
     const linkBtn = $('fcOfficialLinkBtn');
-    if (fc.officialUrl) {
-      linkBtn.href = fc.officialUrl;
+    const safeDocHref = safeHttpUrl(fc.officialUrl);
+    if (fc.officialUrl && safeDocHref !== '#') {
+      linkBtn.href = safeDocHref;
       linkBtn.textContent =
         fc.mode === 'SUBSCRIPTION'
           ? /getAtchmnfl\.do|\.pdf/i.test(fc.officialUrl)
@@ -3473,7 +3517,7 @@
             <div class="card-actions">
               <button type="button" class="btn btn-accent btn-sm" data-loadcalc="${esc(item.id)}">🧮 월지출 계산기</button>
               <button type="button" class="btn btn-sm btn-compare-card ${isCardInCompareList(item.id) ? 'in-compare' : ''}" data-togglecmp="${esc(item.id)}">${isCardInCompareList(item.id) ? '✓ 비교담김' : '+ 비교담기'}</button>
-              <a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">실매물 원문 ↗</a>
+              <a href="${esc(safeHttpUrl(item.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">실매물 원문 ↗</a>
             </div>
           </article>
         `;
@@ -3639,7 +3683,7 @@
             <div class="card-actions">
               <button type="button" class="btn btn-accent btn-sm" data-opensubcalc="${esc(s.id)}">🧮 월지출 계산기</button>
               <button type="button" class="btn btn-sm btn-compare-card ${isCardInCompareList(s.id) ? 'in-compare' : ''}" data-togglecmp="${esc(s.id)}">${isCardInCompareList(s.id) ? '✓ 비교담김' : '+ 비교담기'}</button>
-              <a href="${esc(primaryDocUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">${primaryDocLabel}</a>
+              <a href="${esc(safeHttpUrl(primaryDocUrl))}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">${primaryDocLabel}</a>
             </div>
           </article>
         `;
@@ -3755,7 +3799,7 @@
             <div class="card-actions">
               <button type="button" class="btn btn-accent btn-sm" data-openrentcalc="${esc(r.id)}">🧮 월지출 계산기</button>
               <button type="button" class="btn btn-sm btn-compare-card ${isCardInCompareList(r.id) ? 'in-compare' : ''}" data-togglecmp="${esc(r.id)}">${isCardInCompareList(r.id) ? '✓ 비교담김' : '+ 비교담기'}</button>
-              <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">공고 원문 ↗</a>
+              <a href="${esc(safeHttpUrl(r.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">공고 원문 ↗</a>
             </div>
           </article>
         `;
@@ -3807,10 +3851,9 @@
     renderCalculatorResults();
   }
 
-  function enterUnlockedWorkspace(profileData, roleTag, visitorLabel, rawPinUsed) {
+  function enterUnlockedWorkspace(profileData, roleTag, visitorLabel) {
     STATE.unlockedProfile = profileData;
     STATE.unlockedRole = roleTag;
-    STATE.lastEnteredPin = rawPinUsed || '';
     STATE.visitorLabel = visitorLabel;
 
     loadProfilePrefs(profileData);
@@ -3851,7 +3894,6 @@
   function lockAndReturnToGate() {
     STATE.unlockedProfile = null;
     STATE.unlockedRole = null;
-    STATE.lastEnteredPin = '';
     STATE.decryptedAuditLogs = [];
     $('workspaceScreen').classList.add('hidden');
     $('gateScreen').classList.remove('hidden');
@@ -3889,8 +3931,10 @@
     $('pinUnlockForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const now = Date.now();
-      if (STATE.lockedUntilMs > now) {
-        const sec = Math.ceil((STATE.lockedUntilMs - now) / 1000);
+      const guard = readPersistentPinGuard();
+      const effLockUntil = Math.max(STATE.lockedUntilMs, guard.lockedUntilMs);
+      if (effLockUntil > now) {
+        const sec = Math.ceil((effLockUntil - now) / 1000);
         $('pinErrorBox').textContent = `비밀번호 연속 오류 보호 중입니다. ${sec}초 후 다시 시도해 주세요.`;
         return;
       }
@@ -3909,18 +3953,29 @@
 
       try {
         const res = await tryUnlockVaultWithPin(effVault, pin);
+        // Immediately wipe raw PIN from DOM input
+        $('profilePinInput').value = '';
         if (!res.ok) {
-          STATE.failedPinCount += 1;
-          if (STATE.failedPinCount >= 5) {
-            STATE.lockedUntilMs = Date.now() + 30000;
+          const nextFail = guard.failedCount + 1;
+          if (nextFail >= 5) {
+            const nextStreak = Math.min(4, guard.streakLevel + 1);
+            const lockDurationsMs = [30000, 30000, 120000, 300000, 600000];
+            const waitMs = lockDurationsMs[nextStreak] || 300000;
+            const until = Date.now() + waitMs;
             STATE.failedPinCount = 0;
-            $('pinErrorBox').textContent = '비밀번호 5회 불일치로 30초간 잠금되었습니다.';
+            STATE.lockedUntilMs = until;
+            writePersistentPinGuard({ failedCount: 0, streakLevel: nextStreak, lockedUntilMs: until });
+            $('pinErrorBox').textContent = `비밀번호 5회 불일치로 ${Math.round(waitMs / 1000)}초간 잠금되었습니다.`;
           } else {
-            $('pinErrorBox').textContent = `비밀번호가 일치하지 않습니다. (남은 시도 ${5 - STATE.failedPinCount}회)`;
+            STATE.failedPinCount = nextFail;
+            writePersistentPinGuard({ failedCount: nextFail, streakLevel: guard.streakLevel, lockedUntilMs: 0 });
+            $('pinErrorBox').textContent = `비밀번호가 일치하지 않습니다. (남은 시도 ${5 - nextFail}회)`;
           }
           return;
         }
         STATE.failedPinCount = 0;
+        STATE.lockedUntilMs = 0;
+        writePersistentPinGuard({ failedCount: 0, streakLevel: 0, lockedUntilMs: 0 });
         const autoLabel =
           res.role === 'OWNER_ADMIN'
             ? 'jjh'
@@ -3929,7 +3984,7 @@
             : meta.id === 'family1'
             ? 'jjs'
             : 'so, ih';
-        enterUnlockedWorkspace(res.profileData, res.role, autoLabel, pin);
+        enterUnlockedWorkspace(res.profileData, res.role, autoLabel);
       } catch (err) {
         $('pinErrorBox').textContent = err.message || '복호화 중 오류가 발생했습니다.';
       } finally {
@@ -4011,7 +4066,7 @@
             JSON.stringify({ overriddenAt: new Date().toISOString(), vault: newVault })
           );
 
-          // Queue RSA-2048 encrypted sync request for when PC turns back on + notify Owner via NTFY
+          // Queue RSA-2048 encrypted sync request (with per-profile auditGrant) for when PC turns back on
           const ac = STATE.unlockedProfile && STATE.unlockedProfile.auditConfig;
           if (ac && ac.rsaPublicKeySpkiB64 && ac.auditTopic) {
             const syncEnv = await encryptAuditRecordRsaHybrid(
@@ -4019,6 +4074,7 @@
                 kind: 'PIN_CHANGE_SYNC',
                 eventId: `pinsync-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                 requestedAt: new Date().toISOString(),
+                auditGrant: ac.auditGrant || '',
                 targetProfileId,
                 currentPin,
                 newPin
@@ -4031,7 +4087,7 @@
               body: JSON.stringify(syncEnv)
             }).catch(() => {});
           }
-          if (ac && ac.ownerAlertTopic) {
+          if (ac && ac.isAdmin && ac.ownerAlertTopic) {
             fetch('https://ntfy.sh/', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -4046,12 +4102,22 @@
           }
         }
 
-        if (targetProfileId === STATE.unlockedProfile.profileId) {
-          STATE.lastEnteredPin = newPin;
+        // If the currently unlocked profile rotated its own PIN on the server, silently refresh its rotated tokens in memory
+        if (serverChanged && targetProfileId === STATE.unlockedProfile.profileId) {
+          const refreshedVault = getEffectiveVaultObject(targetProfileId);
+          if (refreshedVault) {
+            const reUnlocked = await tryUnlockVaultWithPin(refreshedVault, newPin);
+            if (reUnlocked.ok) {
+              STATE.unlockedProfile = reUnlocked.profileData;
+            }
+          }
         }
+        $('currentPinVerifyInput').value = '';
+        $('newPinInput').value = '';
+        $('newPinConfirmInput').value = '';
         msgBox.style.color = '#1b64da';
         msgBox.textContent = serverChanged
-          ? '✅ 새 비밀번호로 서버 볼트(vaults.json) 재암호화가 완료되었습니다!'
+          ? '✅ 새 비밀번호(PBKDF2 600,000회)로 서버 볼트 재암호화가 완료되었습니다!'
           : '✅ 새 비밀번호로 암호화 적용 및 서버 동기화 예약이 완료되었습니다!';
         setTimeout(closeChangePinModal, 1300);
       } catch (err) {
@@ -4062,7 +4128,7 @@
       }
     });
 
-    // Admin Private NTFY Config Save & Test Button
+    // Admin Private NTFY Config Save & Test Button (authenticated via 256-bit vault-protected adminApiToken, zero raw PIN retention)
     $('saveAdminNtfyBtn').addEventListener('click', async () => {
       const p = STATE.unlockedProfile;
       if (!p || !p.auditConfig || !p.auditConfig.isAdmin) return;
@@ -4079,14 +4145,14 @@
 
       const apiUrl = resolveServerApiUrl('/api/family/admin-ntfy');
       let doneOnServer = false;
-      if (apiUrl && STATE.lastEnteredPin) {
+      if (apiUrl && p.auditConfig.adminApiToken) {
         try {
           const r = await fetch(apiUrl, {
             method: 'POST',
             mode: 'cors',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              adminPin: STATE.lastEnteredPin,
+              adminApiToken: p.auditConfig.adminApiToken,
               ntfyTopic: topic,
               enabled,
               sendTest: true

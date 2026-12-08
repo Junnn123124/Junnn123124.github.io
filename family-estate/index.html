@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="referrer" content="no-referrer" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://www.cloudflare.com https://*.trycloudflare.com; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+  />
   <meta property="og:title" content="스마트 가족 부동산 · 청약 · 대출 정밀 포털" />
   <meta property="og:description" content="프로필별 독립 보안 공간 · 청약/추첨/줍줍/임대/실매물 · 법령근거 정밀 계산기" />
   <title>스마트 가족 부동산 · 청약 · 대출 정밀 포털</title>
@@ -80,7 +84,7 @@
         <button type="button" id="closeChangePinBtn" class="btn-close-icon" aria-label="닫기">✕</button>
       </div>
       <h2>프로필 간단 비밀번호 변경</h2>
-      <p>변경 즉시 암호화 볼트(`PBKDF2-SHA256 210,000회 + AES-256-GCM`)가 새 비밀번호로 재래핑됩니다.</p>
+      <p>변경 즉시 암호화 볼트(<code>PBKDF2-SHA256 600,000회 + AES-256-GCM</code>)가 새 비밀번호로 재래핑됩니다. 외부 오프라인 대입 방어를 위해 영문+숫자 8자 이상을 권장합니다.</p>
 
       <form id="changePinForm">
         <div class="field-group" id="changePinTargetWrap">
